@@ -1,0 +1,28 @@
+# Dados pesados
+*.tif
+*.tiff
+*.parquet
+*.tar
+*.tar.gz
+# Ignora ZIPs em geral
+*.zip
+# Exceção: mantém os ZIPs do IBGE
+!pipeline/lulc/ibge/*.zip
+!pipeline/lulc/ibge/ufs/*.zip
+
+# Caches
+cache/
+tmp/
+tmp_*/
+.cache/
+
+# Python
+__pycache__/
+*.pyc
+
+# Ambiente
+.env
+.venv/
+
+# Logs
+*.log

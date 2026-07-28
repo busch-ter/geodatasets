@@ -1,0 +1,783 @@
+[[BLDG.datasets]]
+name = "gob-h-pr-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-pr-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-sc-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-sc-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-sp-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-sp-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-mg-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-mg-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-rs-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-rs-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-rj-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-rj-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-es-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-es-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-go-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-go-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-al-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-al-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-se-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-se-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-ba-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-ba-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-am-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-am-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-ac-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-ac-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-pa-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-pa-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-ce-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-ce-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-ma-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-ma-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-to-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-to-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-rn-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-rn-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-pb-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-pb-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-pe-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-pe-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-ms-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-ms-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-ap-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-ap-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-rr-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-rr-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-ro-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-ro-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-mt-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-mt-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-pi-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-pi-parquets"
+enabled = true
+
+[[BLDG.datasets]]
+name = "gob-h-df-parquets"
+minio_key = "root/dem-datasets/bldg/gob-h-df-parquets"
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-pr"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-pr"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-sc"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-sc"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-sp"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-sp"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-mg"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-mg"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-rs"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-rs"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-rj"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-rj"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-es"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-es"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-go"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-go"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-al"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-al"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-se"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-se"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-ba"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-ba"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-am"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-am"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-ac"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-ac"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-pa"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-pa"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-ce"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-ce"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-ma"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-ma"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-to"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-to"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-rn"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-rn"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-pb"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-pb"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-pe"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-pe"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-ms"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-ms"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-ap"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-ap"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-rr"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-rr"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-ro"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-ro"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-mt"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-mt"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-pi"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-pi"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DSM.datasets]]
+name = "copernicus-dsm-df"
+minio_key = "root/dem-datasets/dsm/copernicus-dsm-df"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-pr"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-pr"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-sc"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-sc"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-sp"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-sp"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-mg"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-mg"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-rs"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-rs"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-rj"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-rj"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-es"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-es"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-go"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-go"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-al"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-al"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-se"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-se"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-ba"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-ba"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-am"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-am"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-ac"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-ac"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-pa"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-pa"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-ce"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-ce"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-ma"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-ma"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-to"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-to"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-rn"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-rn"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-pb"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-pb"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-pe"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-pe"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-ms"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-ms"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-ap"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-ap"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-rr"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-rr"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-ro"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-ro"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-mt"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-mt"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-pi"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-pi"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[DTM.datasets]]
+name = "fabdem-dtm-df"
+minio_key = "root/dem-datasets/dtm/fabdem-dtm-df"
+crs = "EPSG:4326"
+resolution = [0.0002777777777777778, 0.0002777777777777778]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_pr"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/PR"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_sc"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/SC"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_sp"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/SP"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_mg"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/MG"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_rs"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/RS"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_rj"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/RJ"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_es"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/ES"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_go"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/GO"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_al"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/AL"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_se"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/SE"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_ba"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/BA"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_am"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/AM"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_ac"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/AC"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_pa"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/PA"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_ce"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/CE"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_ma"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/MA"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_to"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/TO"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_rn"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/RN"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_pb"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/PB"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_pe"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/PE"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_ms"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/MS"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_ap"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/AP"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_rr"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/RR"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_ro"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/RO"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_mt"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/MT"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_pi"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/PI"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
+[[COVER.datasets]]
+name = "esri_worldcover_df"
+minio_key = "root/dem-datasets/lulc/esri_worldcover_brasil/DF"
+crs = "EPSG:32722"
+resolution = [10.0, 10.0]
+bands = 1
+enabled = true
+
