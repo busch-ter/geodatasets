@@ -13,7 +13,8 @@ trap 'echo "❌ Erro na linha $LINENO"; exit 1' ERR
 detect_binaries() {
 
   #MC="$(command -v mc || true)"
-  MC="/usr/local/bin/minio-mc"  
+  MC="$(command -v mc)"
+  #MC="/usr/local/bin/minio-mc"  
   if [[ -z "$MC" && -f "$HOME/.local/bin/mc" ]]; then
     MC="$HOME/.local/bin/mc"
   fi

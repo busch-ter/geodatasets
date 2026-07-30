@@ -27,7 +27,7 @@ class APIResult:
 
 
 class GeoNotebook:
-    def __init__(self, base_url="http://10.32.13.10:8080", timeout=20):
+    def __init__(self, base_url="http://10.32.13.61:8080", timeout=20):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.user_id = None
