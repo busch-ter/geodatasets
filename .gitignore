@@ -10,6 +10,9 @@
 !pipeline/lulc/ibge/*.zip
 !pipeline/lulc/ibge/ufs/*.zip
 
+# Jupyter
+.ipynb_checkpoints/
+
 # Caches
 cache/
 tmp/

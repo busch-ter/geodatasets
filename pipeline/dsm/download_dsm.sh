@@ -48,9 +48,27 @@ generate_tiles() {
 
     for lon in $(seq "$lon_min" "$lon_max"); do
 
-      printf "Copernicus_DSM_COG_10_S%02d_00_W%03d_00_DEM\n" \
-        "$lat" \
-        "$lon"
+      if (( lat < 0 )); then
+        LAT_DIR="S"
+        LAT_ABS=$(printf "%02d" ${lat#-})
+      else
+        LAT_DIR="N"
+        LAT_ABS=$(printf "%02d" "$lat")
+      fi
+
+
+      if (( lon < 0 )); then
+        LON_DIR="W"
+        LON_ABS=$(printf "%03d" ${lon#-})
+      else
+        LON_DIR="E"
+        LON_ABS=$(printf "%03d" "$lon")
+      fi
+
+
+      printf "Copernicus_DSM_COG_10_%s%s_00_%s%s_00_DEM\n" \
+        "$LAT_DIR" "$LAT_ABS" \
+        "$LON_DIR" "$LON_ABS"
 
     done
 

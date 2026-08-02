@@ -142,28 +142,90 @@ generate_required_zips() {
 
     for lon in $(seq "$lon_min" "$lon_max"); do
 
-      local north_band=$(( (lat / 10) * 10 ))
-      local south_band=$(( north_band + 10 ))
+      # ---------------------------------------------
+      # Determina bloco de latitude FABDEM (10 graus)
+      # ---------------------------------------------
+      if (( lat < 0 )); then
 
-      local west_band=$(( (lon / 10) * 10 ))
-      local east_band=$(( west_band + 10 ))
+        lat_start=$(( (lat / 10) * 10 ))
 
-      if [[ "$north_band" -eq 0 ]]; then
-        LAT2="N00"
+        # corrige divisão inteira negativa do bash
+        if (( lat_start > lat )); then
+          lat_start=$((lat_start - 10))
+        fi
+
+        lat_end=$((lat_start + 10))
+
       else
-        LAT2=$(printf "S%02d" "$north_band")
+
+        lat_start=$(( (lat / 10) * 10 ))
+        lat_end=$((lat_start + 10))
+
       fi
 
-      LAT1=$(printf "S%02d" "$south_band")
 
-      LON1=$(printf "W%03d" "$east_band")
-      LON2=$(printf "W%03d" "$west_band")
+      # ---------------------------------------------
+      # Determina bloco de longitude FABDEM (10 graus)
+      # ---------------------------------------------
+      if (( lon < 0 )); then
 
-      ZIP="${LAT1}${LON1}-${LAT2}${LON2}_FABDEM_V1-2.zip"
+        lon_start=$(( (lon / 10) * 10 ))
+
+        if (( lon_start > lon )); then
+          lon_start=$((lon_start - 10))
+        fi
+
+        lon_end=$((lon_start + 10))
+
+      else
+
+        lon_start=$(( (lon / 10) * 10 ))
+        lon_end=$((lon_start + 10))
+
+      fi
+
+
+      # ---------------------------------------------
+      # Nome do bloco latitude
+      # ---------------------------------------------
+      if (( lat_start < 0 )); then
+
+        LAT_SOUTH=$(printf "S%02d" "${lat_end#-}")
+        LAT_NORTH=$(printf "S%02d" "${lat_start#-}")
+
+      else
+
+        LAT_SOUTH=$(printf "N%02d" "$lat_start")
+        LAT_NORTH=$(printf "N%02d" "$lat_end")
+
+      fi
+
+
+      # ---------------------------------------------
+      # Nome do bloco longitude
+      # ---------------------------------------------
+      if (( lon_start < 0 )); then
+
+        LON_WEST=$(printf "W%03d" "${lon_start#-}")
+        LON_EAST=$(printf "W%03d" "${lon_end#-}")
+
+      else
+
+        LON_WEST=$(printf "E%03d" "$lon_start")
+        LON_EAST=$(printf "E%03d" "$lon_end")
+
+      fi
+
+
+      ZIP="${LAT_SOUTH}${LON_WEST}-${LAT_NORTH}${LON_EAST}_FABDEM_V1-2.zip"
+
 
       if [[ -z "${seen[$ZIP]+_}" ]]; then
+
         echo "$ZIP"
+
         seen[$ZIP]=1
+
       fi
 
     done
