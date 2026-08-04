@@ -77,7 +77,20 @@ generate_tiles() {
 
 for state in "${STATES_TO_PROCESS[@]}"; do
 
-  read LAT_MIN LAT_MAX LON_MIN LON_MAX <<< "${STATES[$state]}"
+  read LAT_MIN LAT_MAX LON_MIN LON_MAX <<< "$(
+    "$PYTHON" \
+      "${SCRIPT_DIR}/../admin_boundaries.py" \
+      "$state"
+  )"
+
+  if [[ -z "$LAT_MIN" || -z "$LAT_MAX" || -z "$LON_MIN" || -z "$LON_MAX" ]]; then
+    echo "❌ Não foi possível obter bbox para $state"
+    exit 1
+  fi
+
+  echo "BBox $state:"
+  echo "  LAT: $LAT_MIN $LAT_MAX"
+  echo "  LON: $LON_MIN $LON_MAX"
 
   STATE_LOWER=$(echo "$state" | tr '[:upper:]' '[:lower:]')
 
