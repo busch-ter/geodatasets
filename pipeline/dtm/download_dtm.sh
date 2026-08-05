@@ -127,110 +127,127 @@ generate_tiles() {
 }
 
 # =========================================================
+# GERA COORD LABELS
+# =========================================================
+fabdem_coord_label() {
+
+    local value=$1
+    local positive_prefix=$2
+    local negative_prefix=$3
+    local digits=$4
+
+    if (( value == 0 )); then
+
+        printf "%s%0*d" "$positive_prefix" "$digits" 0
+
+    elif (( value > 0 )); then
+
+        printf "%s%0*d" "$positive_prefix" "$digits" "$value"
+
+    else
+
+        printf "%s%0*d" "$negative_prefix" "$digits" "${value#-}"
+
+    fi
+
+}
+
+# =========================================================
+# CONVERTE TILE PARA ZIP
+# =========================================================
+fabdem_tile_to_zip() {
+
+    local tile="$1"
+
+    local lat=${tile:1:2}
+    local lon=${tile:4:3}
+
+    [[ ${tile:0:1} == "S" ]] && lat=$((-10#$lat))
+    [[ ${tile:0:1} == "N" ]] && lat=$(( 10#$lat))
+
+    [[ ${tile:3:1} == "W" ]] && lon=$((-10#$lon))
+    [[ ${tile:3:1} == "E" ]] && lon=$(( 10#$lon))
+
+    #
+    # bloco latitude
+    #
+
+    if (( lat < 0 )); then
+
+        lat_start=$(( (lat / 10) * 10 ))
+
+        (( lat_start > lat )) && lat_start=$((lat_start-10))
+
+    else
+
+        lat_start=$(( (lat / 10) * 10 ))
+
+    fi
+
+    lat_end=$((lat_start+10))
+
+    #
+    # bloco longitude
+    #
+
+    if (( lon < 0 )); then
+
+        lon_start=$(( (lon / 10) * 10 ))
+
+        (( lon_start > lon )) && lon_start=$((lon_start-10))
+
+    else
+
+        lon_start=$(( (lon / 10) * 10 ))
+
+    fi
+
+    lon_end=$((lon_start+10))
+
+    LAT1=$(fabdem_coord_label "$lat_start" N S 2)
+    LAT2=$(fabdem_coord_label "$lat_end"   N S 2)
+
+    LON1=$(fabdem_coord_label "$lon_start" E W 3)
+    LON2=$(fabdem_coord_label "$lon_end"   E W 3)
+
+    echo "${LAT1}${LON1}-${LAT2}${LON2}_FABDEM_V1-2.zip"
+
+}
+
+# =========================================================
 # GERA ZIPS NECESSÁRIOS
 # =========================================================
 generate_required_zips() {
 
-  local lat_min=$1
-  local lat_max=$2
-  local lon_min=$3
-  local lon_max=$4
+    local lat_min=$1
+    local lat_max=$2
+    local lon_min=$3
+    local lon_max=$4
 
-  declare -A seen
+    declare -A seen
 
-  for lat in $(seq "$lat_min" "$lat_max"); do
+    while read -r tile; do
 
-    for lon in $(seq "$lon_min" "$lon_max"); do
+        zip=$(fabdem_tile_to_zip "$tile")
 
-      # ---------------------------------------------
-      # Determina bloco de latitude FABDEM (10 graus)
-      # ---------------------------------------------
-      if (( lat < 0 )); then
+        if [[ -z "${seen[$zip]+_}" ]]; then
 
-        lat_start=$(( (lat / 10) * 10 ))
+            echo "$zip"
 
-        # corrige divisão inteira negativa do bash
-        if (( lat_start > lat )); then
-          lat_start=$((lat_start - 10))
+            seen[$zip]=1
+
         fi
 
-        lat_end=$((lat_start + 10))
+    done < <(
 
-      else
+        generate_tiles \
+            "$lat_min" \
+            "$lat_max" \
+            "$lon_min" \
+            "$lon_max"
 
-        lat_start=$(( (lat / 10) * 10 ))
-        lat_end=$((lat_start + 10))
+    )
 
-      fi
-
-
-      # ---------------------------------------------
-      # Determina bloco de longitude FABDEM (10 graus)
-      # ---------------------------------------------
-      if (( lon < 0 )); then
-
-        lon_start=$(( (lon / 10) * 10 ))
-
-        if (( lon_start > lon )); then
-          lon_start=$((lon_start - 10))
-        fi
-
-        lon_end=$((lon_start + 10))
-
-      else
-
-        lon_start=$(( (lon / 10) * 10 ))
-        lon_end=$((lon_start + 10))
-
-      fi
-
-
-      # ---------------------------------------------
-      # Nome do bloco latitude
-      # ---------------------------------------------
-      if (( lat_start < 0 )); then
-
-        LAT_SOUTH=$(printf "S%02d" "${lat_end#-}")
-        LAT_NORTH=$(printf "S%02d" "${lat_start#-}")
-
-      else
-
-        LAT_SOUTH=$(printf "N%02d" "$lat_start")
-        LAT_NORTH=$(printf "N%02d" "$lat_end")
-
-      fi
-
-
-      # ---------------------------------------------
-      # Nome do bloco longitude
-      # ---------------------------------------------
-      if (( lon_start < 0 )); then
-
-        LON_WEST=$(printf "W%03d" "${lon_start#-}")
-        LON_EAST=$(printf "W%03d" "${lon_end#-}")
-
-      else
-
-        LON_WEST=$(printf "E%03d" "$lon_start")
-        LON_EAST=$(printf "E%03d" "$lon_end")
-
-      fi
-
-
-      ZIP="${LAT_SOUTH}${LON_WEST}-${LAT_NORTH}${LON_EAST}_FABDEM_V1-2.zip"
-
-
-      if [[ -z "${seen[$ZIP]+_}" ]]; then
-
-        echo "$ZIP"
-
-        seen[$ZIP]=1
-
-      fi
-
-    done
-
-  done
 }
 
 # =========================================================
@@ -295,7 +312,20 @@ download_zip() {
 # =========================================================
 for state in "${STATES_TO_PROCESS[@]}"; do
 
-  read LAT_MIN LAT_MAX LON_MIN LON_MAX <<< "${STATES[$state]}"
+  read LAT_MIN LAT_MAX LON_MIN LON_MAX <<< "$(
+    "$PYTHON" \
+      "${SCRIPT_DIR}/../admin_boundaries.py" \
+      "$state"
+  )"
+
+  if [[ -z "$LAT_MIN" || -z "$LAT_MAX" || -z "$LON_MIN" || -z "$LON_MAX" ]]; then
+    echo "❌ Não foi possível obter bbox para $state"
+    exit 1
+  fi
+
+  echo "BBox $state:"
+  echo "  LAT: $LAT_MIN $LAT_MAX"
+  echo "  LON: $LON_MIN $LON_MAX"
 
   STATE_LOWER=$(echo "$state" | tr '[:upper:]' '[:lower:]')
 

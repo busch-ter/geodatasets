@@ -5,7 +5,7 @@ import sys
 
 import geopandas as gpd
 
-BASE_DIR = "/home/jovyan/work/geodatasets/pipeline/lulc/ibge/ufs"
+BASE_DIR = "/home/jovyan/work/geodatasets/pipeline/ibge/ufs"
 
 
 def round_down(v):

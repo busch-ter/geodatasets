@@ -5,6 +5,10 @@ import os
 #import re
 import sys
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(SCRIPT_DIR))
+from admin_boundaries import get_bbox
+
 # ======================================================
 # CONFIG
 # ======================================================
@@ -66,7 +70,7 @@ if not os.path.exists(UF_INDEX):
 # ======================================================
 # PATHS
 # ======================================================
-lon_min, lat_min, lon_max, lat_max = UF_BBOX[UF]
+lat_min, lat_max, lon_min, lon_max = get_bbox(UF)
 uf_parquet_dir = f"{FOOTPRINTS_DIR}/{UF.lower()}/parquets"
 uf_db_file     = f"{FOOTPRINTS_DIR}/{UF.lower()}/buildings.db"
 #index_file     = f"{uf_parquet_dir}/index-geo.json"

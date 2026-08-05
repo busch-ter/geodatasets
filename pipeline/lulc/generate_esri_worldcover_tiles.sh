@@ -34,7 +34,7 @@ RAW_DIR="${CACHE_ROOT}/raw"
 
 UF_DIR="${CACHE_ROOT}/${UF}"
 
-IBGE_DIR="${SCRIPT_DIR}/ibge/ufs"
+IBGE_DIR="${SCRIPT_DIR}/../ibge/ufs"
 
 UF_SHP="${IBGE_DIR}/${UF}_UF_2024.shp"
 

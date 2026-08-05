@@ -100,64 +100,37 @@ setup_minio() {
 # ESTADOS
 # =========================================================
 #declare -Ag STATES
-declare -A STATES
-
 load_states() {
-    # =========================================================
-    # REGIÃO NORTE
-    # =========================================================
-    
-    STATES["AC"]="-12 -7 -74 -66"
-    STATES["AP"]="-4 5 -55 -50"
-    STATES["AM"]="-10 5 -74 -56"
-    STATES["PA"]="-10 3 -58 -46"
-    STATES["RO"]="-14 -7 -66 -59"
-    STATES["RR"]="-1 6 -66 -59"
-    STATES["TO"]="-14 -5 -50 -45"
-    
-    
-    # =========================================================
-    # REGIÃO NORDESTE
-    # =========================================================
-    
-    STATES["AL"]="-11 -8 -39 -35"
-    STATES["BA"]="-18 -8 -46 -37"
-    STATES["CE"]="-8 -2 -42 -37"
-    STATES["MA"]="-10 -1 -48 -41"
-    STATES["PB"]="-8 -6 -39 -34"
-    STATES["PE"]="-10 -7 -42 -34"
-    STATES["PI"]="-11 -2 -46 -40"
-    STATES["RN"]="-7 -4 -38 -34"
-    STATES["SE"]="-11 -9 -38 -36"
-    
-    
-    # =========================================================
-    # REGIÃO CENTRO-OESTE
-    # =========================================================
-    
-    STATES["DF"]="-16 -15 -48 -47"
-    STATES["GO"]="-19 -13 -53 -46"
-    STATES["MT"]="-18 -7 -61 -50"
-    STATES["MS"]="-25 -17 -58 -53"
-    
-    
-    # =========================================================
-    # REGIÃO SUDESTE
-    # =========================================================
-    
-    STATES["ES"]="-21 -17 -41 -39"
-    STATES["MG"]="-23 -14 -51 -39"
-    STATES["RJ"]="-23 -20 -45 -40"
-    STATES["SP"]="-25 -19 -53 -44"
-    
-    
-    # =========================================================
-    # REGIÃO SUL
-    # =========================================================
-    
-    STATES["PR"]="-27 -22 -55 -48"
-    STATES["RS"]="-34 -27 -58 -49"
-    STATES["SC"]="-29 -25 -54 -48"
+
+    STATES=(
+        AC
+        AL
+        AP
+        AM
+        BA
+        CE
+        DF
+        ES
+        GO
+        MA
+        MG
+        MS
+        MT
+        PA
+        PB
+        PE
+        PI
+        PR
+        RJ
+        RN
+        RO
+        RR
+        RS
+        SC
+        SE
+        SP
+        TO
+    )
 }
 #TMP_BASE_DIR="/mnt/cache"
 # =========================================================
@@ -165,22 +138,35 @@ load_states() {
 # =========================================================
 setup_states_to_process() {
 
-  local target="${1:-}"
+    local target="${1:-}"
 
-  target="${target^^}"
+    target="${target^^}"
 
-  if [[ -n "$target" && -z "${STATES[$target]+_}" ]]; then
-    echo "❌ Estado inválido: $target"
-    exit 1
-  fi
+    if [[ -n "$target" ]]; then
 
-  if [[ -z "$target" ]]; then
-    STATES_TO_PROCESS=("${!STATES[@]}")
-  else
-    STATES_TO_PROCESS=("$target")
-  fi
+        local found=0
 
-  export STATES_TO_PROCESS
+        for state in "${STATES[@]}"; do
+            if [[ "$state" == "$target" ]]; then
+                found=1
+                break
+            fi
+        done
+
+        if (( ! found )); then
+            echo "❌ Estado inválido: $target"
+            exit 1
+        fi
+
+        STATES_TO_PROCESS=("$target")
+
+    else
+
+        STATES_TO_PROCESS=("${STATES[@]}")
+
+    fi
+
+    export STATES_TO_PROCESS
 }
 
 # =========================================================

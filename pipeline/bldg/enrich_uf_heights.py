@@ -18,6 +18,10 @@ from pyproj import Transformer
 from shapely import wkt
 from shapely.geometry import Polygon
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(SCRIPT_DIR))
+from admin_boundaries import get_bbox
+
 os.environ["TERM"] = "dumb"
 os.environ["GDAL_NUM_THREADS"] = "1"
 os.environ["CPL_DEBUG"] = "OFF"
@@ -86,7 +90,7 @@ if UF not in UF_BBOX:
     print(f"❌ UF '{UF}' não configurada")
     sys.exit(1)
 
-lon_min, lat_min, lon_max, lat_max = UF_BBOX[UF]
+lat_min, lat_max, lon_min, lon_max = get_bbox(UF)
 uf_lower       = UF.lower()
 parquet_dir    = f"{FOOTPRINTS_DIR}/{uf_lower}/parquets"
 checkpoint_dir = f"{HEIGHTS_DIR}/{uf_lower}/{ANO}"
