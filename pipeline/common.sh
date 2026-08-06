@@ -7,6 +7,10 @@ mkdir -p "$MC_CONFIG_DIR"
 
 trap 'echo "❌ Erro na linha $LINENO"; exit 1' ERR
 
+export PROJ_LIB=/opt/conda/share/proj
+
+echo "PROJ_LIB=$PROJ_LIB"
+
 # =========================================================
 # BINÁRIOS
 # =========================================================
