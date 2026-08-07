@@ -352,6 +352,33 @@ for state in "${STATES_TO_PROCESS[@]}"; do
       "$LON_MAX"
   )
 
+   echo
+   echo "→ Filtrando tiles que intersectam a UF"
+    
+    
+   FILTERED_TILES=()
+    
+   for tile in "${TILES[@]}"; do
+    
+       if [[ "$("$PYTHON" \
+           "${SCRIPT_DIR}/../tile_name_intersects_uf.py" \
+           "$state" \
+           "$tile")" == "1" ]]
+       then
+    
+           FILTERED_TILES+=("$tile")
+    
+       else
+    
+           echo "🗑️ Fora da UF: $tile"
+    
+       fi
+    
+   done
+    
+    
+   TILES=("${FILTERED_TILES[@]}")
+
   # =======================================================
   # DETECTA FALTANTES
   # =======================================================

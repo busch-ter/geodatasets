@@ -1,40 +1,97 @@
 #!/usr/bin/env python3
 
-import math
+import os
 import sys
-
 import geopandas as gpd
 
-BASE_DIR = "/home/jovyan/work/geodatasets/pipeline/ibge/ufs"
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+BASE_DIR = os.path.join(
+    SCRIPT_DIR,
+    "ibge",
+    "ufs"
+)
 
 
-def round_down(v):
-    return math.floor(v)
+def get_gdf(uf):
+
+    uf = uf.upper()
+
+    shp = os.path.join(
+        BASE_DIR,
+        f"{uf}_UF_2024.shp"
+    )
+
+    if not os.path.exists(shp):
+        raise FileNotFoundError(
+            f"Shapefile não encontrado: {shp}"
+        )
+
+    gdf = gpd.read_file(shp)
+
+    if gdf.crs is None:
+        gdf = gdf.set_crs("EPSG:4674")
+
+    elif gdf.crs.to_epsg() != 4674:
+        gdf = gdf.to_crs("EPSG:4674")
+
+    return gdf
 
 
-def round_up(v):
-    return math.ceil(v)
+
+def get_geometry(uf):
+
+    gdf = get_gdf(uf)
+
+    return gdf.geometry.iloc[0]
+
 
 
 def get_bbox(uf):
 
-    shp = f"{BASE_DIR}/{uf.upper()}_UF_2024.shp"
-
-    gdf = gpd.read_file(shp)
+    gdf = get_gdf(uf)
 
     minx, miny, maxx, maxy = gdf.total_bounds
 
-    lon_min = round_down(minx)
-    lon_max = round_up(maxx)
+    return (
+        round(miny),  # LAT_MIN
+        round(maxy),  # LAT_MAX
+        round(minx),  # LON_MIN
+        round(maxx)   # LON_MAX
+    )
 
-    lat_min = round_down(miny)
-    lat_max = round_up(maxy)
-
-    return lat_min, lat_max, lon_min, lon_max
 
 
 if __name__ == "__main__":
 
-    lat_min, lat_max, lon_min, lon_max = get_bbox(sys.argv[1])
+    if len(sys.argv) != 2:
+        print(
+            "Uso: python admin_boundaries.py <UF>",
+            file=sys.stderr
+        )
+        sys.exit(1)
 
-    print(lat_min, lat_max, lon_min, lon_max)
+    uf = sys.argv[1].upper()
+
+    try:
+
+        lat_min, lat_max, lon_min, lon_max = get_bbox(uf)
+
+        # IMPORTANTE:
+        # saída consumida pelos scripts bash
+        print(
+            lat_min,
+            lat_max,
+            lon_min,
+            lon_max
+        )
+
+    except Exception as e:
+
+        print(
+            f"ERRO: {e}",
+            file=sys.stderr
+        )
+
+        sys.exit(1)

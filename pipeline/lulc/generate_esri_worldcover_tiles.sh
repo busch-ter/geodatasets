@@ -34,25 +34,20 @@ RAW_DIR="${CACHE_ROOT}/raw"
 
 UF_DIR="${CACHE_ROOT}/${UF}"
 
-IBGE_DIR="${SCRIPT_DIR}/../ibge/ufs"
-
-UF_SHP="${IBGE_DIR}/${UF}_UF_2024.shp"
-
-
 # =========================================================
 # CHECK
 # =========================================================
 
-if [[ ! -f "${UF_SHP}" ]]
+if ! python3 \
+    "${SCRIPT_DIR}/../admin_boundaries.py" \
+    "${UF}" \
+    >/dev/null
 then
-    echo "❌ Shapefile não encontrado:"
-    echo "${UF_SHP}"
+    echo "❌ UF inválida ou geometria não encontrada: ${UF}"
     exit 1
 fi
 
-
 mkdir -p "${UF_DIR}"
-
 
 echo
 echo "=================================================="
@@ -60,10 +55,9 @@ echo "GERANDO TILES ESRI WORLD COVER"
 echo "=================================================="
 echo "UF   : ${UF}"
 echo "ANO  : ${YEAR_START}-${YEAR_END}"
-echo "SHP  : ${UF_SHP}"
+echo "GEOM : admin_boundaries.py (${UF})"
 echo "DEST : ${UF_DIR}"
 echo "=================================================="
-
 
 # =========================================================
 # ESTATÍSTICAS
@@ -193,11 +187,10 @@ do
 
             INTERSECTS=$(
                 python3 \
-                "${SCRIPT_DIR}/tile_intersects_uf.py" \
-                "${UF_SHP}" \
+                "${SCRIPT_DIR}/../tile_intersects_uf.py" \
+                "${UF}" \
                 "${TMP}"
             )
-
 
 
             if [[ "${INTERSECTS}" != "1" ]]

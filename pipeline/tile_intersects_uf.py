@@ -10,53 +10,42 @@ from shapely.ops import transform
 from pyproj import Transformer
 
 
-def load_uf_geometry(shp_path):
-    """
-    Lê o polígono da UF usando o próprio OGR via subprocess
-    e converte para shapely.
-    """
+SCRIPT_DIR = __import__("os").path.dirname(
+    __import__("os").path.abspath(__file__)
+)
 
-    import json
-    import subprocess
+sys.path.insert(
+    0,
+    SCRIPT_DIR
+)
 
-    cmd = [
-        "ogr2ogr",
-        "-f",
-        "GeoJSON",
-        "/vsistdout/",
-        shp_path
-    ]
-
-    geojson = subprocess.check_output(cmd)
-
-    data = json.loads(geojson)
-
-    from shapely.geometry import shape
-
-    return shape(
-        data["features"][0]["geometry"]
-    )
+from admin_boundaries import get_geometry
 
 
 def main():
 
     if len(sys.argv) != 3:
         print(
-            "Uso: tile_intersects_uf.py <uf.shp> <tile.tif>",
+            "Uso: tile_intersects_uf.py <UF> <tile.tif>",
             file=sys.stderr
         )
         sys.exit(2)
 
-    shp_path = sys.argv[1]
+
+    uf = sys.argv[1].upper()
     tif_path = sys.argv[2]
 
-    #
-    # Geometria da UF (EPSG:4674)
-    #
-    uf_geom = load_uf_geometry(shp_path)
 
     #
-    # Tile
+    # Geometria UF
+    #
+    # EPSG:4674
+    #
+    uf_geom = get_geometry(uf)
+
+
+    #
+    # Geometria do tile
     #
     with rasterio.open(tif_path) as ds:
 
@@ -69,8 +58,9 @@ def main():
             ds.bounds.top
         )
 
+
     #
-    # Reprojetar UF para CRS do tile
+    # Reprojetar UF para CRS do raster
     #
     transformer = Transformer.from_crs(
         "EPSG:4674",
@@ -78,10 +68,12 @@ def main():
         always_xy=True
     )
 
+
     uf_geom_tile = transform(
         transformer.transform,
         uf_geom
     )
+
 
     #
     # Interseção
@@ -90,6 +82,7 @@ def main():
         print("1")
     else:
         print("0")
+
 
 
 if __name__ == "__main__":

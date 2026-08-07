@@ -116,12 +116,41 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
     URL="${BASE_URL}/${tile}/${TIF_NAME}"
 
+    INTERSECTS=$(
+      "$PYTHON" \
+      "${SCRIPT_DIR}/../tile_name_intersects_uf.py" \
+      "$state" \
+      "$tile"
+    )
+
+    if [[ "$INTERSECTS" != "1" ]]; then
+
+        echo "🗑️ Fora da UF: $tile"
+
+        continue
+
+    fi
+
     if [[ -f "$TIF_PATH" ]]; then
-
+    
       echo "♻️ Cache local: $TIF_NAME"
-
+    
+      if "$MC" stat "${DEST}/${TIF_NAME}" >/dev/null 2>&1; then
+    
+        echo "⏭️ MinIO já possui: $TIF_NAME"
+    
+      else
+    
+        echo "→ Upload cache → MinIO: $TIF_NAME"
+    
+        "$MC" cp \
+          "$TIF_PATH" \
+          "${DEST}/"
+    
+      fi
+    
       continue
-
+    
     fi
 
     FOUND_IN_CACHE=""
