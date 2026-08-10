@@ -41,7 +41,7 @@ detect_binaries() {
   echo "GDALINFO : ${GDALINFO:-NÃO ENCONTRADO}"
   echo "=================================================="
 }
-TMP_BASE_DIR="/mnt/cache"
+export TMP_BASE_DIR="/mnt/cache"
 # =========================================================
 # VALIDA BINÁRIO
 # =========================================================
