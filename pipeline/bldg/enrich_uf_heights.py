@@ -6,12 +6,39 @@
 # Enriquece os footprints Open Buildings de uma UF
 # com alturas provenientes dos GeoTIFFs temporais.
 #
-# A definição da UF e de seus limites é centralizada
-# em admin_boundaries.py.
-#
-# O diretório temporário é isolado por UF e ano,
-# permitindo execução simultânea de várias UFs.
 # =========================================================
+#
+# Esta versão foi preparada para trabalhar com:
+#
+# 1. Parquets novos, ainda sem colunas de altura;
+#
+# 2. Parquets já enriquecidos com:
+#
+#       avg_h
+#       p90_h
+#       p50_h
+#       p10_h
+#
+# 3. Parquets antigos que eventualmente possuam:
+#
+#       avg_height
+#
+# 4. Cache existente de uma UF cuja delimitação
+#    administrativa tenha sido alterada.
+#
+# Neste último caso:
+#
+#       footprints antigos + alturas existentes
+#                         +
+#       footprints novos
+#
+# serão processados juntos.
+#
+# Os footprints que já possuem altura NÃO são
+# recalculados.
+#
+# =========================================================
+
 
 import duckdb
 import json
@@ -179,22 +206,6 @@ uf_lower = UF.lower()
 # =========================================================
 # DIRETÓRIO TEMPORÁRIO ISOLADO POR UF / ANO
 # =========================================================
-#
-# Antes:
-#
-#   tmp/open_buildings_heights/
-#
-# Agora:
-#
-#   tmp/open_buildings_heights/es/2023/
-#   tmp/open_buildings_heights/mg/2023/
-#   tmp/open_buildings_heights/pr/2023/
-#   ...
-#
-# Isso permite executar várias UFs simultaneamente
-# sem que os TIFFs temporários de uma UF interfiram
-# nos TIFFs de outra UF.
-# =========================================================
 
 TMP_DIR = (
     f"{BASE_DIR}/tmp/open_buildings_heights/"
@@ -245,43 +256,6 @@ metadata_file = os.path.join(
     parquet_dir,
     f"enriched-{ANO}.json"
 )
-
-
-# =========================================================
-# VERIFICAR SE JÁ FOI ENRIQUECIDO
-# =========================================================
-
-if os.path.exists(metadata_file):
-
-    print()
-
-    print(
-        "===================================================="
-    )
-
-    print(
-        f"✔️ {UF}/{ANO} já enriquecido anteriormente"
-    )
-
-    print(
-        "✔️ Metadata encontrada:"
-    )
-
-    print(
-        f"   {metadata_file}"
-    )
-
-    print(
-        "✔️ Nenhum TIFF será reprocessado"
-    )
-
-    print(
-        "===================================================="
-    )
-
-    print()
-
-    sys.exit(0)
 
 
 # =========================================================
@@ -356,12 +330,6 @@ print(
     f"{TEST_LIMIT or 'desativado'}"
 )
 
-print(
-    "=" * 60
-)
-
-print()
-
 
 # =========================================================
 # PRÉ-REQUISITOS
@@ -371,6 +339,8 @@ if not os.path.exists(
     parquet_dir
 ):
 
+    print()
+
     print(
         "❌ Diretório de Parquets não encontrado:"
     )
@@ -379,8 +349,11 @@ if not os.path.exists(
         f"   {parquet_dir}"
     )
 
+    print()
+
     print(
-        "   Execute primeiro o build_uf_footprints.py"
+        "Execute primeiro o "
+        "build_uf_footprints.py"
     )
 
     sys.exit(1)
@@ -393,6 +366,8 @@ parquet_files = glob.glob(
 
 if not parquet_files:
 
+    print()
+
     print(
         "❌ Nenhum Parquet encontrado em:"
     )
@@ -404,34 +379,444 @@ if not parquet_files:
     sys.exit(1)
 
 
-if not os.path.exists(
-    f"{parquet_dir}/index-geo.json"
-):
-
-    print(
-        "❌ index-geo.json não encontrado em:"
-    )
-
-    print(
-        f"   {parquet_dir}"
-    )
-
-    print()
-
-    print(
-        "Execute primeiro:"
-    )
-
-    print(
-        f"   ./build_uf_footprints.sh {UF}"
-    )
-
-    sys.exit(1)
-
+print()
 
 print(
     f"  → Parquets encontrados: "
     f"{len(parquet_files)}"
+)
+
+
+# =========================================================
+# CONEXÃO DUCKDB
+# =========================================================
+
+con = duckdb.connect(
+    database=":memory:"
+)
+
+
+# =========================================================
+# EXTENSÃO SPATIAL
+# =========================================================
+
+try:
+
+    con.execute(
+        "LOAD spatial"
+    )
+
+except Exception as e:
+
+    print()
+
+    print(
+        "❌ Não foi possível carregar "
+        "a extensão Spatial do DuckDB."
+    )
+
+    print(
+        f"   Erro: {e}"
+    )
+
+    con.close()
+
+    sys.exit(1)
+
+
+# =========================================================
+# 1. CARREGAR FOOTPRINTS
+# =========================================================
+
+print()
+
+print(
+    "[1/4] Carregando footprints..."
+)
+
+print(
+    "  → Detectando schema dos Parquets..."
+)
+
+
+# =========================================================
+# LER PARQUETS COM UNION_BY_NAME
+# =========================================================
+#
+# union_by_name=True permite que Parquets antigos
+# e novos tenham schemas diferentes.
+#
+# Exemplo:
+#
+# Parquet antigo:
+#
+# latitude
+# longitude
+# geometry
+# avg_height
+#
+# Parquet novo:
+#
+# latitude
+# longitude
+# geometry
+#
+# ou:
+#
+# latitude
+# longitude
+# geometry
+# avg_h
+# p90_h
+# p50_h
+# p10_h
+#
+# O DuckDB fará a união das colunas.
+# =========================================================
+
+con.execute(
+    f"""
+    CREATE TABLE raw_buildings AS
+
+    SELECT *
+
+    FROM read_parquet(
+        '{parquet_dir}/*.parquet',
+        union_by_name = true
+    )
+    """
+)
+
+
+# =========================================================
+# DETECTAR COLUNAS
+# =========================================================
+
+schema = con.execute(
+    "PRAGMA table_info('raw_buildings')"
+).fetchall()
+
+
+columns = {
+    row[1]
+    for row in schema
+}
+
+
+print()
+
+print(
+    "  → Colunas detectadas:"
+)
+
+for column in sorted(columns):
+
+    print(
+        f"     {column}"
+    )
+
+
+# =========================================================
+# EXPRESSÕES DE ALTURA
+# =========================================================
+
+if "avg_h" in columns:
+
+    if "avg_height" in columns:
+
+        avg_expr = (
+            "COALESCE("
+            "avg_h,"
+            "avg_height"
+            ")"
+        )
+
+    else:
+
+        avg_expr = "avg_h"
+
+elif "avg_height" in columns:
+
+    avg_expr = "avg_height"
+
+else:
+
+    avg_expr = "NULL"
+
+
+if "p90_h" in columns:
+
+    p90_expr = "p90_h"
+
+else:
+
+    p90_expr = "NULL"
+
+
+if "p50_h" in columns:
+
+    p50_expr = "p50_h"
+
+else:
+
+    p50_expr = "NULL"
+
+
+if "p10_h" in columns:
+
+    p10_expr = "p10_h"
+
+else:
+
+    p10_expr = "NULL"
+
+
+# =========================================================
+# CRIAR TABELA NORMALIZADA
+# =========================================================
+
+print()
+
+print(
+    "  → Normalizando schema..."
+)
+
+
+con.execute(
+    f"""
+    CREATE TABLE buildings AS
+
+    SELECT
+
+        row_number() OVER () AS rowid,
+
+        area_in_meters,
+
+        confidence,
+
+        full_plus_code,
+
+        latitude,
+
+        longitude,
+
+        geometry,
+
+        CAST(
+            {avg_expr}
+            AS FLOAT
+        ) AS avg_h,
+
+        CAST(
+            {p90_expr}
+            AS FLOAT
+        ) AS p90_h,
+
+        CAST(
+            {p50_expr}
+            AS FLOAT
+        ) AS p50_h,
+
+        CAST(
+            {p10_expr}
+            AS FLOAT
+        ) AS p10_h
+
+    FROM raw_buildings
+    """
+)
+
+
+# =========================================================
+# REMOVER RAW
+# =========================================================
+
+con.execute(
+    "DROP TABLE raw_buildings"
+)
+
+
+# =========================================================
+# CONTAGEM
+# =========================================================
+
+total = con.execute(
+    "SELECT count(*) FROM buildings"
+).fetchone()[0]
+
+
+print()
+
+print(
+    f"  → {total:,} edificações carregadas"
+)
+
+
+# =========================================================
+# CONTAGEM DE FOOTPRINTS JÁ ENRIQUECIDOS
+# =========================================================
+
+already_enriched = con.execute(
+    """
+    SELECT count(*)
+
+    FROM buildings
+
+    WHERE
+
+        p90_h IS NOT NULL
+    """
+).fetchone()[0]
+
+
+missing_height = (
+    total
+    - already_enriched
+)
+
+
+print(
+    f"  → Já enriquecidas : "
+    f"{already_enriched:,}"
+)
+
+print(
+    f"  → Sem altura      : "
+    f"{missing_height:,}"
+)
+
+
+# =========================================================
+# METADATA EXISTENTE
+# =========================================================
+
+if os.path.exists(
+    metadata_file
+):
+
+    print()
+
+    print(
+        "  → Metadata existente:"
+    )
+
+    print(
+        f"     {metadata_file}"
+    )
+
+    print(
+        f"  → Footprints totais atuais: "
+        f"{total:,}"
+    )
+
+    print(
+        f"  → Footprints já enriquecidos: "
+        f"{already_enriched:,}"
+    )
+
+    print(
+        f"  → Footprints pendentes: "
+        f"{missing_height:,}"
+    )
+
+
+# =========================================================
+# CASO JÁ ESTEJA TUDO ENRIQUECIDO
+# =========================================================
+#
+# Não basta verificar apenas enriched-2023.json.
+#
+# A nova delimitação da UF pode ter introduzido
+# footprints novos.
+#
+# Portanto:
+#
+# metadata existe + missing_height == 0
+#
+# somente então podemos encerrar.
+# =========================================================
+
+if (
+    os.path.exists(metadata_file)
+    and missing_height == 0
+):
+
+    print()
+
+    print(
+        "=================================================="
+    )
+
+    print(
+        f"✔️ {UF}/{ANO} já está totalmente enriquecido"
+    )
+
+    print(
+        f"✔️ Footprints atuais: {total:,}"
+    )
+
+    print(
+        "✔️ Nenhum TIFF será reprocessado"
+    )
+
+    print(
+        "=================================================="
+    )
+
+    con.close()
+
+    sys.exit(0)
+
+
+# =========================================================
+# ESTATÍSTICAS ESPACIAIS
+# =========================================================
+
+stats = con.execute(
+    """
+    SELECT
+
+        min(longitude),
+        max(longitude),
+
+        min(latitude),
+        max(latitude)
+
+    FROM buildings
+    """
+).fetchone()
+
+
+print()
+
+print(
+    f"  → lon: "
+    f"{stats[0]:.4f} ~ {stats[1]:.4f}"
+)
+
+print(
+    f"  → lat: "
+    f"{stats[2]:.4f} ~ {stats[3]:.4f}"
+)
+
+
+# =========================================================
+# ÍNDICE
+# =========================================================
+
+con.execute(
+    """
+    CREATE INDEX idx_coords
+    ON buildings (
+        longitude,
+        latitude
+    )
+    """
+)
+
+
+print(
+    "  → Índice de coordenadas criado"
 )
 
 
@@ -443,10 +828,18 @@ def process_tiff_worker(args):
 
     """
     args:
-        (tiff_path, buildings_list)
+        (
+            tiff_path,
+            buildings_list
+        )
 
     Retorna:
-        (tiff_path, updates, elapsed)
+
+        (
+            tiff_path,
+            updates,
+            elapsed
+        )
     """
 
     tiff_path, buildings_list = args
@@ -503,6 +896,27 @@ def process_tiff_worker(args):
 
 
                     # ---------------------------------
+                    # VALIDAR GEOMETRIA
+                    # ---------------------------------
+
+                    if poly_4326.is_empty:
+
+                        continue
+
+
+                    if not poly_4326.is_valid:
+
+                        poly_4326 = (
+                            poly_4326.buffer(0)
+                        )
+
+
+                    if poly_4326.is_empty:
+
+                        continue
+
+
+                    # ---------------------------------
                     # TRANSFORMAR PARA CRS DO TIFF
                     # ---------------------------------
 
@@ -528,20 +942,29 @@ def process_tiff_worker(args):
                     # WINDOW
                     # ---------------------------------
 
-                    window = from_bounds(
-                        *poly_crs.bounds,
-                        transform=src.transform
-                    ).round_offsets().round_lengths()
+                    window = (
+                        from_bounds(
+                            *poly_crs.bounds,
+                            transform=src.transform
+                        )
+                        .round_offsets()
+                        .round_lengths()
+                    )
 
 
                     # ---------------------------------
-                    # HEIGHT / PROBABILITY
+                    # HEIGHT
                     # ---------------------------------
 
                     h_chip = src.read(
                         2,
                         window=window
                     )
+
+
+                    # ---------------------------------
+                    # PROBABILITY
+                    # ---------------------------------
 
                     p_chip = src.read(
                         3,
@@ -554,8 +977,13 @@ def process_tiff_worker(args):
                         continue
 
 
+                    if p_chip.size == 0:
+
+                        continue
+
+
                     # ---------------------------------
-                    # MASK
+                    # TRANSFORMAÇÃO DA WINDOW
                     # ---------------------------------
 
                     win_transform = (
@@ -564,6 +992,10 @@ def process_tiff_worker(args):
                         )
                     )
 
+
+                    # ---------------------------------
+                    # MASK
+                    # ---------------------------------
 
                     mask = (
                         features.geometry_mask(
@@ -778,11 +1210,13 @@ def download_tiff(url):
 
 
 # =========================================================
-# 1. TOKENS S2 NÍVEL 7
+# 2. TOKENS S2 NÍVEL 7
 # =========================================================
 
+print()
+
 print(
-    "[1/4] Calculando tokens S2 nível 7..."
+    "[2/4] Calculando tokens S2 nível 7..."
 )
 
 
@@ -830,13 +1264,13 @@ print(
 
 
 # =========================================================
-# 2. LISTAR TIFFs
+# 3. LISTAR TIFFs
 # =========================================================
 
 print()
 
 print(
-    f"[2/4] Listando TIFFs "
+    f"[3/4] Listando TIFFs "
     f"no bucket para {ANO}..."
 )
 
@@ -878,6 +1312,8 @@ for idx, token in enumerate(
         r = requests.get(
             f"{API_BASE}?{params}"
         )
+
+        r.raise_for_status()
 
 
         data = r.json()
@@ -935,109 +1371,9 @@ if not tiff_urls:
         f"para {UF} em {ANO}"
     )
 
+    con.close()
+
     sys.exit(0)
-
-
-# =========================================================
-# 3. CARREGAR FOOTPRINTS
-# =========================================================
-
-print()
-
-print(
-    "[3/4] Carregando footprints "
-    "em memória..."
-)
-
-
-con = duckdb.connect(
-    database=":memory:"
-)
-
-
-con.execute(
-    f"""
-    CREATE TABLE buildings AS
-
-    SELECT
-
-        rowid,
-
-        area_in_meters,
-
-        confidence,
-
-        full_plus_code,
-
-        latitude,
-
-        longitude,
-
-        geometry,
-
-        NULL::FLOAT AS avg_h,
-
-        NULL::FLOAT AS p90_h,
-
-        NULL::FLOAT AS p50_h,
-
-        NULL::FLOAT AS p10_h
-
-    FROM read_parquet(
-        '{parquet_dir}/*.parquet'
-    )
-    """
-)
-
-
-total = con.execute(
-    "SELECT count(*) FROM buildings"
-).fetchone()[0]
-
-
-print(
-    f"  → {total:,} edificações carregadas"
-)
-
-
-stats = con.execute(
-    """
-    SELECT
-
-        min(longitude),
-        max(longitude),
-
-        min(latitude),
-        max(latitude)
-
-    FROM buildings
-    """
-).fetchone()
-
-
-print(
-    f"  → lon: "
-    f"{stats[0]:.4f} ~ {stats[1]:.4f}"
-)
-
-
-print(
-    f"  → lat: "
-    f"{stats[2]:.4f} ~ {stats[3]:.4f}"
-)
-
-
-con.execute(
-    """
-    CREATE INDEX idx_coords
-    ON buildings (longitude, latitude)
-    """
-)
-
-
-print(
-    "  → Índice espacial criado"
-)
 
 
 # =========================================================
@@ -1059,24 +1395,29 @@ if os.path.exists(
     checkpoint_f
 ):
 
-    with open(
-        checkpoint_f
-    ) as f:
+    try:
 
-        processed = set(
-            json.load(f)
-        )
+        with open(
+            checkpoint_f
+        ) as f:
 
+            processed = set(
+                json.load(f)
+            )
 
-    print(
-        f"  → Checkpoint: "
-        f"{len(processed)} já processados"
-    )
+    except Exception:
 
+        processed = set()
 
 else:
 
     processed = set()
+
+
+print(
+    f"  → Checkpoint: "
+    f"{len(processed)} já processados"
+)
 
 
 pending = [
@@ -1110,7 +1451,7 @@ print(
 
 
 # =========================================================
-# PARÂMETROS DO PIPELINE
+# PARÂMETROS
 # =========================================================
 
 CHECKPOINT_INTERVAL = 100
@@ -1267,6 +1608,15 @@ for batch_start in range(
         )
 
 
+        # -------------------------------------------------
+        # IMPORTANTE:
+        #
+        # Somente footprints ainda sem altura.
+        #
+        # Os footprints já enriquecidos são preservados
+        # e nunca voltam a ser processados.
+        # -------------------------------------------------
+
         total_candidates = (
             con.execute(
                 f"""
@@ -1292,7 +1642,7 @@ for batch_start in range(
 
             print(
                 f"    ⏭️ {fname} "
-                f"— sem footprints"
+                f"— sem footprints pendentes"
             )
 
 
@@ -1301,9 +1651,13 @@ for batch_start in range(
             )
 
 
-            os.remove(
+            if os.path.exists(
                 tmp_path
-            )
+            ):
+
+                os.remove(
+                    tmp_path
+                )
 
 
             continue
@@ -1367,6 +1721,20 @@ for batch_start in range(
 
 
     if not tasks:
+
+        for (
+            _,
+            tmp_path,
+            _
+        ) in downloaded:
+
+            if os.path.exists(
+                tmp_path
+            ):
+
+                os.remove(
+                    tmp_path
+                )
 
         continue
 
@@ -1467,7 +1835,7 @@ for batch_start in range(
 
 
     # =====================================================
-    # REMOVER TIFFs
+    # REMOVER TIFFs TEMPORÁRIOS
     # =====================================================
 
     for (
@@ -1600,12 +1968,15 @@ for batch_start in range(
         )
 
 
+        remaining_tiffs = (
+            len(pending)
+            - len(processed)
+        )
+
+
         remaining = (
 
-            (
-                len(pending)
-                - len(processed)
-            )
+            remaining_tiffs
             /
             (rate / 3600)
             /
@@ -1646,7 +2017,7 @@ with open(
 
 
 # =========================================================
-# METADATA FINAL
+# CONTAGEM FINAL
 # =========================================================
 
 enriched_count = (
@@ -1666,11 +2037,16 @@ total_count = (
     con.execute(
         """
         SELECT count(*)
+
         FROM buildings
         """
     ).fetchone()[0]
 )
 
+
+# =========================================================
+# METADATA FINAL
+# =========================================================
 
 metadata = {
 
@@ -1728,12 +2104,12 @@ print(
     f"   {metadata_file}"
 )
 
-print()
-
 
 # =========================================================
 # SALVAR PARQUETS ENRIQUECIDOS
 # =========================================================
+
+print()
 
 print(
     "→ Salvando Parquets enriquecidos..."
@@ -1782,6 +2158,15 @@ for parquet_file in parquet_files:
     )
 
 
+    # -----------------------------------------------------
+    # Escrever primeiro em arquivo temporário
+    # -----------------------------------------------------
+
+    tmp_parquet = (
+        f"{parquet_file}.tmp"
+    )
+
+
     con.execute(
         f"""
         COPY (
@@ -1810,12 +2195,22 @@ for parquet_file in parquet_files:
 
         )
 
-        TO '{parquet_file}'
+        TO '{tmp_parquet}'
 
         (FORMAT PARQUET)
         """
     )
 
+
+    os.replace(
+        tmp_parquet,
+        parquet_file
+    )
+
+
+    # -----------------------------------------------------
+    # Estatísticas
+    # -----------------------------------------------------
 
     enriched_n = (
         con.execute(
@@ -1951,6 +2346,11 @@ print(
 
 print(
     f"Com altura         : {enriched_count:,}"
+)
+
+print(
+    f"Sem altura         : "
+    f"{total_count - enriched_count:,}"
 )
 
 print(

@@ -3,8 +3,8 @@
 import duckdb
 import json
 import os
-import re
 import sys
+import glob
 
 from shapely.geometry import box
 
@@ -125,6 +125,11 @@ uf_db_file = (
     f"{FOOTPRINTS_DIR}/{UF.lower()}/buildings.db"
 )
 
+metadata_2023 = os.path.join(
+    uf_parquet_dir,
+    "enriched-2023.json"
+)
+
 
 os.makedirs(
     uf_parquet_dir,
@@ -178,14 +183,6 @@ def generate_bbox_tiles():
 
 def tile_geometry(s_id, w_id):
 
-    #
-    # Como estamos no Brasil:
-    #
-    # S10_W36 =
-    # longitude -36 até -35
-    # latitude  -10 até -9
-    #
-
     xmin = -w_id
     xmax = xmin + 1
 
@@ -222,6 +219,11 @@ print(
 
 print(
     f"Parquets : {uf_parquet_dir}"
+)
+
+print(
+    f"Metadata 2023: "
+    f"{'EXISTE' if os.path.exists(metadata_2023) else 'não existe'}"
 )
 
 print(
@@ -277,7 +279,7 @@ for s_id, w_id in bbox_tiles:
 
 
 # ======================================================
-# RELATÓRIO — TILES QUE INTERSECTAM A UF
+# RELATÓRIO
 # ======================================================
 
 print("=" * 60)
@@ -292,10 +294,6 @@ for s_id, w_id in tiles_intersecting_uf:
 
 print()
 
-
-# ======================================================
-# RELATÓRIO — TILES FORA DA UF
-# ======================================================
 
 print("=" * 60)
 print("TILES DESCARTADOS — NÃO INTERSECTAM A UF")
@@ -315,7 +313,7 @@ print()
 # ======================================================
 
 print(
-    "[1/4] Carregando shards relevantes..."
+    "[1/5] Carregando shards relevantes..."
 )
 
 with open(UF_INDEX) as f:
@@ -376,46 +374,18 @@ print(
 )
 
 
-for shard_file in shard_files:
-
-    print(
-        f"     {os.path.basename(shard_file)}"
-    )
-
-
 # ======================================================
-# 2. CSV.GZ → DUCKDB
+# CONEXÃO DUCKDB
 # ======================================================
-
-print()
-
-print(
-    "[2/4] Carregando footprints no DuckDB..."
-)
-
-print(
-    f"  → Banco: {uf_db_file}"
-)
-
-
-files_sql = ", ".join(
-    f"'{f}'"
-    for f in shard_files
-)
-
-
-# ------------------------------------------------------
-# CONEXÃO
-# ------------------------------------------------------
 
 con = duckdb.connect(
     database=uf_db_file
 )
 
 
-# ------------------------------------------------------
+# ======================================================
 # SPATIAL
-# ------------------------------------------------------
+# ======================================================
 
 try:
 
@@ -434,128 +404,451 @@ except Exception as e:
         f"   Erro: {e}"
     )
 
-    print()
-
-    print(
-        "Execute uma vez:"
-    )
-
-    print(
-        "   INSTALL spatial;"
-    )
-
     con.close()
 
     sys.exit(1)
 
 
-# ------------------------------------------------------
-# GEOMETRIA DA UF → WKT
-# ------------------------------------------------------
-
 uf_wkt = UF_GEOMETRY.wkt
 
 
-# ------------------------------------------------------
-# CRIAR TABELA
-# ------------------------------------------------------
+# ======================================================
+# VERIFICAR SE JÁ EXISTEM PARQUETS
+# ======================================================
 
-con.execute(
-    "DROP TABLE IF EXISTS buildings"
-)
-
-
-print(
-    "  → Aplicando filtro BBOX..."
-)
-
-print(
-    "  → Aplicando filtro espacial da UF..."
-)
-
-
-sql = f"""
-CREATE TABLE buildings AS
-
-SELECT
-
-    latitude,
-    longitude,
-    area_in_meters,
-    confidence,
-    geometry,
-    full_plus_code
-
-FROM read_csv_auto(
-    [{files_sql}]
-)
-
-WHERE
-
-    latitude BETWEEN {lat_min} AND {lat_max}
-
-    AND longitude BETWEEN {lon_min} AND {lon_max}
-
-    AND confidence >= 0.7
-
-    AND ST_Intersects(
-        ST_GeomFromText(geometry),
-        ST_GeomFromText('{uf_wkt}')
+existing_parquets = sorted(
+    glob.glob(
+        f"{uf_parquet_dir}/OpenBuildings_*.parquet"
     )
-"""
+)
 
 
-con.execute(sql)
+reuse_mode = (
+    os.path.exists(metadata_2023)
+    and len(existing_parquets) > 0
+)
 
 
-# ------------------------------------------------------
-# CONTAGEM
-# ------------------------------------------------------
+if reuse_mode:
 
-count = con.execute(
-    "SELECT count(*) FROM buildings"
-).fetchone()[0]
+    print()
+    print("=" * 60)
+    print("♻️ MODO REAPROVEITAMENTO")
+    print("=" * 60)
 
+    print(
+        "Foi encontrado:"
+    )
+
+    print(
+        f"  → {metadata_2023}"
+    )
+
+    print(
+        f"  → {len(existing_parquets)} Parquets existentes"
+    )
+
+    print()
+
+    print(
+        "Os footprints existentes serão:"
+    )
+
+    print(
+        "  ✔️ mantidos se estiverem na nova UF"
+    )
+
+    print(
+        "  🗑️ descartados se estiverem fora da nova UF"
+    )
+
+    print(
+        "  ➕ novos footprints serão adicionados"
+    )
+
+    print(
+        "  ♻️ alturas existentes serão preservadas"
+    )
+
+    print("=" * 60)
+    print()
+
+
+# ======================================================
+# 2. CONSTRUIR TABELA BASE
+# ======================================================
+
+print(
+    "[2/5] Construindo conjunto de footprints..."
+)
+
+
+files_sql = ", ".join(
+    f"'{f}'"
+    for f in shard_files
+)
+
+
+if reuse_mode:
+
+    # --------------------------------------------------
+    # CARREGAR PARQUETS EXISTENTES
+    # --------------------------------------------------
+
+    print(
+        "  → Carregando footprints existentes..."
+    )
+
+    con.execute(
+        """
+        DROP TABLE IF EXISTS existing_buildings
+        """
+    )
+
+
+    con.execute(
+        f"""
+        CREATE TABLE existing_buildings AS
+
+        SELECT *
+
+        FROM read_parquet(
+            '{uf_parquet_dir}/OpenBuildings_*.parquet'
+        )
+        """
+    )
+
+
+    existing_count = con.execute(
+        """
+        SELECT count(*)
+        FROM existing_buildings
+        """
+    ).fetchone()[0]
+
+
+    print(
+        f"  → Footprints existentes: "
+        f"{existing_count:,}"
+    )
+
+
+    # --------------------------------------------------
+    # NORMALIZAR SCHEMA
+    # --------------------------------------------------
+
+    columns = [
+        row[1]
+        for row in con.execute(
+            "PRAGMA table_info('existing_buildings')"
+        ).fetchall()
+    ]
+
+
+    for column in (
+        "avg_h",
+        "p90_h",
+        "p50_h",
+        "p10_h"
+    ):
+
+        if column not in columns:
+
+            con.execute(
+                f"""
+                ALTER TABLE existing_buildings
+                ADD COLUMN {column} FLOAT
+                """
+            )
+
+
+    # --------------------------------------------------
+    # FILTRAR PELA NOVA GEOMETRIA
+    # --------------------------------------------------
+
+    print(
+        "  → Aplicando nova geometria IBGE "
+        "aos footprints existentes..."
+    )
+
+
+    con.execute(
+        """
+        DROP TABLE IF EXISTS buildings
+        """
+    )
+
+
+    con.execute(
+        f"""
+        CREATE TABLE buildings AS
+
+        SELECT
+
+            area_in_meters,
+            confidence,
+            full_plus_code,
+            latitude,
+            longitude,
+            geometry,
+            avg_h,
+            p90_h,
+            p50_h,
+            p10_h
+
+        FROM existing_buildings
+
+        WHERE
+
+            latitude BETWEEN
+                {lat_min}
+                AND {lat_max}
+
+            AND longitude BETWEEN
+                {lon_min}
+                AND {lon_max}
+
+            AND ST_Intersects(
+                ST_GeomFromText(geometry),
+                ST_GeomFromText('{uf_wkt}')
+            )
+        """
+    )
+
+
+    kept_count = con.execute(
+        """
+        SELECT count(*)
+        FROM buildings
+        """
+    ).fetchone()[0]
+
+
+    removed_count = (
+        existing_count
+        - kept_count
+    )
+
+
+    print(
+        f"  → Mantidos: "
+        f"{kept_count:,}"
+    )
+
+    print(
+        f"  → Fora da nova UF: "
+        f"{removed_count:,}"
+    )
+
+
+    # --------------------------------------------------
+    # FOOTPRINTS NOVOS NOS SHARDS
+    # --------------------------------------------------
+
+    print(
+        "  → Procurando footprints novos "
+        "na nova delimitação..."
+    )
+
+
+    con.execute(
+        """
+        DROP TABLE IF EXISTS new_buildings
+        """
+    )
+
+
+    sql_new = f"""
+    CREATE TABLE new_buildings AS
+
+    SELECT
+
+        area_in_meters,
+        confidence,
+        full_plus_code,
+        latitude,
+        longitude,
+        geometry,
+
+        NULL::FLOAT AS avg_h,
+        NULL::FLOAT AS p90_h,
+        NULL::FLOAT AS p50_h,
+        NULL::FLOAT AS p10_h
+
+    FROM read_csv_auto(
+        [{files_sql}]
+    )
+
+    WHERE
+
+        latitude BETWEEN
+            {lat_min}
+            AND {lat_max}
+
+        AND longitude BETWEEN
+            {lon_min}
+            AND {lon_max}
+
+        AND confidence >= 0.7
+
+        AND ST_Intersects(
+            ST_GeomFromText(geometry),
+            ST_GeomFromText('{uf_wkt}')
+        )
+
+        AND NOT EXISTS (
+
+            SELECT 1
+
+            FROM buildings b
+
+            WHERE
+                b.full_plus_code =
+                full_plus_code
+        )
+    """
+
+
+    con.execute(
+        sql_new
+    )
+
+
+    new_count = con.execute(
+        """
+        SELECT count(*)
+        FROM new_buildings
+        """
+    ).fetchone()[0]
+
+
+    print(
+        f"  → Novos footprints: "
+        f"{new_count:,}"
+    )
+
+
+    # --------------------------------------------------
+    # ADICIONAR NOVOS
+    # --------------------------------------------------
+
+    if new_count > 0:
+
+        con.execute(
+            """
+            INSERT INTO buildings
+
+            SELECT *
+
+            FROM new_buildings
+            """
+        )
+
+
+    final_count = con.execute(
+        """
+        SELECT count(*)
+        FROM buildings
+        """
+    ).fetchone()[0]
+
+
+    print(
+        f"  → Total final: "
+        f"{final_count:,}"
+    )
+
+
+else:
+
+    # ==================================================
+    # PRIMEIRA GERAÇÃO
+    # ==================================================
+
+    print(
+        "  → Nenhum conjunto enriquecido "
+        "reutilizável encontrado."
+    )
+
+    print(
+        "  → Construindo footprints normalmente."
+    )
+
+
+    con.execute(
+        """
+        DROP TABLE IF EXISTS buildings
+        """
+    )
+
+
+    sql = f"""
+    CREATE TABLE buildings AS
+
+    SELECT
+
+        area_in_meters,
+        confidence,
+        full_plus_code,
+        latitude,
+        longitude,
+        geometry,
+
+        NULL::FLOAT AS avg_h,
+        NULL::FLOAT AS p90_h,
+        NULL::FLOAT AS p50_h,
+        NULL::FLOAT AS p10_h
+
+    FROM read_csv_auto(
+        [{files_sql}]
+    )
+
+    WHERE
+
+        latitude BETWEEN
+            {lat_min}
+            AND {lat_max}
+
+        AND longitude BETWEEN
+            {lon_min}
+            AND {lon_max}
+
+        AND confidence >= 0.7
+
+        AND ST_Intersects(
+            ST_GeomFromText(geometry),
+            ST_GeomFromText('{uf_wkt}')
+        )
+    """
+
+
+    con.execute(
+        sql
+    )
+
+
+    count = con.execute(
+        """
+        SELECT count(*)
+        FROM buildings
+        """
+    ).fetchone()[0]
+
+
+    print(
+        f"  → {count:,} edificações "
+        f"dentro da geometria da UF"
+    )
+
+
+# ======================================================
+# 3. IDENTIFICAR TILES
+# ======================================================
 
 print()
 
 print(
-    f"  → {count:,} edificações "
-    f"dentro da geometria da UF"
-)
-
-
-# ------------------------------------------------------
-# SCHEMA
-# ------------------------------------------------------
-
-schema = con.execute(
-    "PRAGMA table_info('buildings')"
-).fetchall()
-
-
-print(
-    "  → Colunas:",
-    [col[1] for col in schema]
-)
-
-
-con.close()
-
-
-# ======================================================
-# 3. IDENTIFICAR TILES COM FOOTPRINTS
-# ======================================================
-
-print()
-
-print(
-    "[3/4] Identificando tiles com footprints..."
-)
-
-
-con = duckdb.connect(
-    database=uf_db_file
+    "[3/5] Identificando tiles com footprints..."
 )
 
 
@@ -583,17 +876,11 @@ tiles = sorted(
 )
 
 
-print()
-
 print(
     f"  → Tiles com footprints: "
     f"{len(tiles)}"
 )
 
-
-# ======================================================
-# COMPARAÇÃO
-# ======================================================
 
 tiles_intersecting_set = set(
     tiles_intersecting_uf
@@ -603,7 +890,6 @@ tiles_with_data_set = set(
     tiles
 )
 
-
 tiles_intersecting_without_data = (
     tiles_intersecting_set
     - tiles_with_data_set
@@ -611,7 +897,7 @@ tiles_intersecting_without_data = (
 
 
 # ======================================================
-# TILES COM FOOTPRINTS
+# RELATÓRIO
 # ======================================================
 
 print()
@@ -627,10 +913,6 @@ for s_id, w_id in tiles:
     )
 
 
-# ======================================================
-# TILES QUE INTERSECTAM UF MAS NÃO POSSUEM FOOTPRINTS
-# ======================================================
-
 print()
 
 print("=" * 60)
@@ -639,7 +921,6 @@ print(
     "MAS NÃO POSSUEM FOOTPRINTS"
 )
 print("=" * 60)
-
 
 for s_id, w_id in sorted(
     tiles_intersecting_without_data
@@ -651,19 +932,79 @@ for s_id, w_id in sorted(
 
 
 # ======================================================
-# GERAR PARQUETS
+# 4. GERAR PARQUETS
 # ======================================================
 
 print()
 
 print(
-    f"→ Gerando Parquets em:"
+    "[4/5] Gerando Parquets finais..."
 )
 
 print(
-    f"  {uf_parquet_dir}"
+    f"  → {uf_parquet_dir}"
 )
 
+
+# ------------------------------------------------------
+# REMOVER PARQUETS ANTIGOS
+# QUE NÃO FARÃO MAIS PARTE DA UF
+# ------------------------------------------------------
+
+existing_parquet_names = {
+    os.path.basename(p)
+    for p in existing_parquets
+}
+
+
+new_parquet_names = set()
+
+
+for s_id, w_id in tiles:
+
+    filename = (
+        f"OpenBuildings_"
+        f"S{s_id}_"
+        f"W{w_id}.parquet"
+    )
+
+    new_parquet_names.add(
+        filename
+    )
+
+
+for old_name in (
+    existing_parquet_names
+    - new_parquet_names
+):
+
+    old_path = os.path.join(
+        uf_parquet_dir,
+        old_name
+    )
+
+    try:
+
+        os.remove(
+            old_path
+        )
+
+        print(
+            f"  🗑️ Removido: "
+            f"{old_name}"
+        )
+
+    except Exception as e:
+
+        print(
+            f"  ⚠️ Não foi possível remover "
+            f"{old_name}: {e}"
+        )
+
+
+# ------------------------------------------------------
+# ESCREVER PARQUETS
+# ------------------------------------------------------
 
 for s_id, w_id in tiles:
 
@@ -679,19 +1020,38 @@ for s_id, w_id in tiles:
     )
 
 
+    tmp_path = (
+        f"{path}.tmp"
+    )
+
+
+    if os.path.exists(
+        tmp_path
+    ):
+
+        os.remove(
+            tmp_path
+        )
+
+
     con.execute(
         f"""
         COPY (
 
             SELECT
 
-                rowid,
-                latitude,
-                longitude,
+                row_number() OVER () AS rowid,
+
                 area_in_meters,
                 confidence,
+                full_plus_code,
+                latitude,
+                longitude,
                 geometry,
-                full_plus_code
+                avg_h,
+                p90_h,
+                p50_h,
+                p10_h
 
             FROM buildings
 
@@ -711,10 +1071,16 @@ for s_id, w_id in tiles:
 
         )
 
-        TO '{path}'
+        TO '{tmp_path}'
 
         (FORMAT PARQUET)
         """
+    )
+
+
+    os.replace(
+        tmp_path,
+        path
     )
 
 
@@ -729,81 +1095,117 @@ for s_id, w_id in tiles:
     ).fetchone()[0]
 
 
+    enriched_tile_count = con.execute(
+        f"""
+        SELECT count(*)
+
+        FROM read_parquet(
+            '{path}'
+        )
+
+        WHERE p90_h IS NOT NULL
+        """
+    ).fetchone()[0]
+
+
     print(
         f"  → {filename}: "
-        f"{tile_count:,} edificações"
+        f"{tile_count:,} footprints | "
+        f"{enriched_tile_count:,} enriquecidos"
     )
 
 
-con.close()
-
-
 # ======================================================
-# 4. REMOVER DB TEMPORÁRIO
+# 5. LIMPEZA
 # ======================================================
 
 print()
 
 print(
-    "[4/4] Verificando Parquets..."
+    "[5/5] Finalizando..."
 )
 
 
-parquet_files = [
+# ------------------------------------------------------
+# REMOVER DB TEMPORÁRIO
+# ------------------------------------------------------
 
-    f
-
-    for f in os.listdir(
-        uf_parquet_dir
-    )
-
-    if f.endswith(".parquet")
-
-]
+con.close()
 
 
-if len(parquet_files) == len(tiles):
+if os.path.exists(
+    uf_db_file
+):
 
-    if os.path.exists(
-        uf_db_file
-    ):
+    try:
 
         os.remove(
             uf_db_file
         )
 
+        print(
+            f"  ✅ Banco temporário removido:"
+        )
 
-    print(
-        "  ✅ Banco temporário removido:"
+        print(
+            f"     {uf_db_file}"
+        )
+
+    except Exception as e:
+
+        print(
+            f"  ⚠️ Não foi possível remover "
+            f"o banco: {e}"
+        )
+
+
+# ======================================================
+# CONTAGEM FINAL
+# ======================================================
+
+final_parquets = sorted(
+    glob.glob(
+        f"{uf_parquet_dir}/OpenBuildings_*.parquet"
+    )
+)
+
+
+final_count = 0
+final_enriched = 0
+
+
+if final_parquets:
+
+    con = duckdb.connect(
+        database=":memory:"
     )
 
-    print(
-        f"     {uf_db_file}"
-    )
 
-    print(
-        f"     {len(parquet_files)} "
-        f"Parquets OK"
-    )
+    final_count = con.execute(
+        f"""
+        SELECT count(*)
+
+        FROM read_parquet(
+            '{uf_parquet_dir}/OpenBuildings_*.parquet'
+        )
+        """
+    ).fetchone()[0]
 
 
-else:
+    final_enriched = con.execute(
+        f"""
+        SELECT count(*)
 
-    print(
-        "  ⚠️ Banco mantido."
-    )
+        FROM read_parquet(
+            '{uf_parquet_dir}/OpenBuildings_*.parquet'
+        )
 
-    print(
-        f"     Esperados : {len(tiles)}"
-    )
+        WHERE p90_h IS NOT NULL
+        """
+    ).fetchone()[0]
 
-    print(
-        f"     Gerados   : {len(parquet_files)}"
-    )
 
-    print(
-        f"     Banco     : {uf_db_file}"
-    )
+    con.close()
 
 
 # ======================================================
@@ -817,62 +1219,77 @@ print("CONCLUÍDO")
 print("=" * 60)
 
 print(
-    f"UF           : {UF}"
+    f"UF                  : {UF}"
 )
 
 print(
-    f"Edificações  : {count:,}"
+    f"Edificações finais   : {final_count:,}"
 )
 
 print(
-    f"Tiles BBOX   : {len(bbox_tiles)}"
+    f"Com altura preservada: {final_enriched:,}"
 )
 
 print(
-    f"Interseção UF: {len(tiles_intersecting_uf)}"
+    f"Novos / sem altura   : "
+    f"{final_count - final_enriched:,}"
 )
 
 print(
-    f"Com dados    : {len(tiles)}"
+    f"Tiles BBOX           : {len(bbox_tiles)}"
 )
 
 print(
-    f"Sem dados    : "
+    f"Interseção UF        : "
+    f"{len(tiles_intersecting_uf)}"
+)
+
+print(
+    f"Tiles com dados      : {len(tiles)}"
+)
+
+print(
+    f"Sem dados            : "
     f"{len(tiles_intersecting_without_data)}"
 )
 
 print(
-    f"Descartados  : {len(tiles_outside_uf)}"
+    f"Tiles fora da UF     : "
+    f"{len(tiles_outside_uf)}"
 )
 
 print(
-    f"Parquets     : {uf_parquet_dir}"
+    f"Parquets             : "
+    f"{len(final_parquets)}"
+)
+
+print(
+    f"Diretório            : "
+    f"{uf_parquet_dir}"
 )
 
 print()
 
-print(
-    "Próximos passos:"
-)
+if reuse_mode:
 
-print(
-    "  1. Gerar index-geo.json"
-)
+    print(
+        "♻️ Reaproveitamento concluído."
+    )
 
-print(
-    "     create_global_tile_index.py"
-)
+    print(
+        "   Os footprints válidos permaneceram "
+        "com suas alturas."
+    )
 
-print(
-    "  2. Enriquecer alturas"
-)
+    print(
+        "   Somente footprints novos precisarão "
+        "ser enriquecidos."
+    )
 
-print(
-    "     enrich_uf_heights.py"
-)
+else:
 
-print(
-    "  3. Upload para MinIO"
-)
+    print(
+        "🆕 Primeira geração concluída."
+    )
 
 print("=" * 60)
