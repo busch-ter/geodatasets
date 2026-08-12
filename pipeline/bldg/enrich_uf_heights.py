@@ -8,34 +8,54 @@
 #
 # =========================================================
 #
-# Esta versão foi preparada para trabalhar com:
+# VERSÃO ROBUSTA
 #
-# 1. Parquets novos, ainda sem colunas de altura;
+# Principais características:
 #
-# 2. Parquets já enriquecidos com:
+# 1. Suporte a Parquets novos sem altura;
+#
+# 2. Suporte a Parquets já enriquecidos:
 #
 #       avg_h
 #       p90_h
 #       p50_h
 #       p10_h
 #
-# 3. Parquets antigos que eventualmente possuam:
+# 3. Suporte a Parquets antigos com:
 #
 #       avg_height
 #
-# 4. Cache existente de uma UF cuja delimitação
-#    administrativa tenha sido alterada.
+# 4. Retry HTTP robusto para Google Cloud Storage;
 #
-# Neste último caso:
+# 5. Session HTTP compartilhada;
 #
-#       footprints antigos + alturas existentes
-#                         +
-#       footprints novos
+# 6. Checkpoint dos TIFFs processados;
 #
-# serão processados juntos.
+# 7. Checkpoint separado da listagem dos tokens S2;
 #
-# Os footprints que já possuem altura NÃO são
-# recalculados.
+# 8. Download que falhar NÃO entra no checkpoint;
+#
+# 9. Não utiliza OFFSET sobre:
+#
+#       WHERE p90_h IS NULL
+#
+#    durante o processamento;
+#
+# 10. Candidatos são selecionados por rowid em lotes
+#     estáveis;
+#
+# 11. Estatísticas detalhadas por TIFF;
+#
+# 12. Validação final da cobertura;
+#
+# 13. Cache separado por UF/ano;
+#
+# 14. Parquets somente são substituídos depois
+#     do processamento;
+#
+# 15. Compatibilidade com NumPy 2.5 / Rasterio;
+#
+# 16. Não cria h_top.
 #
 # =========================================================
 
@@ -51,11 +71,15 @@ import s2sphere
 import numpy as np
 import rasterio
 import time
+import warnings
 
 from concurrent.futures import (
     ThreadPoolExecutor,
     as_completed
 )
+
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from rasterio.warp import transform_bounds
 from rasterio import features
@@ -97,6 +121,34 @@ os.environ["TERM"] = "dumb"
 os.environ["GDAL_NUM_THREADS"] = "1"
 
 os.environ["CPL_DEBUG"] = "OFF"
+
+
+# =========================================================
+# WARNING DO NUMPY 2.5 / RASTERIO
+# =========================================================
+#
+# Algumas versões do Rasterio podem emitir:
+#
+# DeprecationWarning:
+# Setting the shape on a NumPy array has been deprecated
+# in NumPy 2.5.
+#
+# O warning ocorre internamente durante src.read().
+#
+# Não altera os dados. Apenas evita poluir o log.
+#
+# A solução definitiva é atualizar o conjunto
+# Rasterio/GDAL/NumPy para versões compatíveis.
+# =========================================================
+
+warnings.filterwarnings(
+    "ignore",
+    message=(
+        r"Setting the shape on a NumPy array "
+        r"has been deprecated in NumPy 2\.5.*"
+    ),
+    category=DeprecationWarning
+)
 
 
 # =========================================================
@@ -152,6 +204,108 @@ API_BASE = (
 
 
 # =========================================================
+# HTTP ROBUSTO
+# =========================================================
+
+HTTP_RETRIES = 8
+
+HTTP_BACKOFF = 2
+
+HTTP_TIMEOUT = 60
+
+
+def create_http_session():
+
+    """
+    Cria uma Session HTTP compartilhada.
+
+    Retry automático para:
+
+        - erros de conexão;
+        - erros de leitura;
+        - HTTP 429;
+        - HTTP 500;
+        - HTTP 502;
+        - HTTP 503;
+        - HTTP 504.
+
+    """
+
+    session = requests.Session()
+
+
+    retry = Retry(
+
+        total=HTTP_RETRIES,
+
+        connect=HTTP_RETRIES,
+
+        read=HTTP_RETRIES,
+
+        status=HTTP_RETRIES,
+
+        backoff_factor=HTTP_BACKOFF,
+
+        status_forcelist=[
+            429,
+            500,
+            502,
+            503,
+            504
+        ],
+
+        allowed_methods=[
+            "GET"
+        ],
+
+        raise_on_status=False,
+
+        respect_retry_after_header=True
+
+    )
+
+
+    adapter = HTTPAdapter(
+
+        max_retries=retry,
+
+        pool_connections=20,
+
+        pool_maxsize=20
+
+    )
+
+
+    session.mount(
+        "https://",
+        adapter
+    )
+
+    session.mount(
+        "http://",
+        adapter
+    )
+
+
+    session.headers.update({
+
+        "User-Agent":
+            "PlanApp-OpenBuildings-Enrichment/2.0"
+
+    })
+
+
+    return session
+
+
+# =========================================================
+# SESSION GLOBAL
+# =========================================================
+
+HTTP = create_http_session()
+
+
+# =========================================================
 # PARALELISMO
 # =========================================================
 
@@ -163,6 +317,37 @@ SUB_BATCH = 2000
 
 TEST_LIMIT = None
 
+
+# =========================================================
+# CHECKPOINT
+# =========================================================
+
+CHECKPOINT_INTERVAL = 100
+
+
+# =========================================================
+# COBERTURA MÍNIMA
+# =========================================================
+#
+# Não impedimos que uma UF tenha naturalmente
+# alguns footprints sem altura.
+#
+# Entretanto, uma cobertura extremamente baixa
+# indica falha do processo.
+#
+# 50% é deliberadamente conservador.
+#
+# Se a cobertura final ficar abaixo desse valor,
+# o script NÃO sobrescreve os Parquets.
+#
+# =========================================================
+
+MIN_COVERAGE_PERCENT = 50.0
+
+
+# =========================================================
+# INÍCIO
+# =========================================================
 
 print(
     "SCRIPT INICIOU",
@@ -252,6 +437,10 @@ checkpoint_f = (
     f"{checkpoint_dir}/enriched.json"
 )
 
+token_checkpoint_f = (
+    f"{checkpoint_dir}/tiff_listing.json"
+)
+
 metadata_file = os.path.join(
     parquet_dir,
     f"enriched-{ANO}.json"
@@ -323,6 +512,19 @@ print(
 
 print(
     f"Sub-batch size    : {SUB_BATCH}"
+)
+
+print(
+    f"HTTP retries      : {HTTP_RETRIES}"
+)
+
+print(
+    f"HTTP timeout      : {HTTP_TIMEOUT}s"
+)
+
+print(
+    f"Min coverage      : "
+    f"{MIN_COVERAGE_PERCENT:.1f}%"
 )
 
 print(
@@ -441,37 +643,6 @@ print(
 
 # =========================================================
 # LER PARQUETS COM UNION_BY_NAME
-# =========================================================
-#
-# union_by_name=True permite que Parquets antigos
-# e novos tenham schemas diferentes.
-#
-# Exemplo:
-#
-# Parquet antigo:
-#
-# latitude
-# longitude
-# geometry
-# avg_height
-#
-# Parquet novo:
-#
-# latitude
-# longitude
-# geometry
-#
-# ou:
-#
-# latitude
-# longitude
-# geometry
-# avg_h
-# p90_h
-# p50_h
-# p10_h
-#
-# O DuckDB fará a união das colunas.
 # =========================================================
 
 con.execute(
@@ -662,9 +833,7 @@ already_enriched = con.execute(
 
     FROM buildings
 
-    WHERE
-
-        p90_h IS NOT NULL
+    WHERE p90_h IS NOT NULL
     """
 ).fetchone()[0]
 
@@ -723,18 +892,6 @@ if os.path.exists(
 # =========================================================
 # CASO JÁ ESTEJA TUDO ENRIQUECIDO
 # =========================================================
-#
-# Não basta verificar apenas enriched-2023.json.
-#
-# A nova delimitação da UF pode ter introduzido
-# footprints novos.
-#
-# Portanto:
-#
-# metadata existe + missing_height == 0
-#
-# somente então podemos encerrar.
-# =========================================================
 
 if (
     os.path.exists(metadata_file)
@@ -744,7 +901,7 @@ if (
     print()
 
     print(
-        "=================================================="
+        "=" * 50
     )
 
     print(
@@ -760,7 +917,7 @@ if (
     )
 
     print(
-        "=================================================="
+        "=" * 50
     )
 
     con.close()
@@ -828,6 +985,7 @@ def process_tiff_worker(args):
 
     """
     args:
+
         (
             tiff_path,
             buildings_list
@@ -840,9 +998,11 @@ def process_tiff_worker(args):
             updates,
             elapsed
         )
+
     """
 
     tiff_path, buildings_list = args
+
 
     if not buildings_list:
 
@@ -938,6 +1098,11 @@ def process_tiff_worker(args):
                     )
 
 
+                    if poly_crs.is_empty:
+
+                        continue
+
+
                     # ---------------------------------
                     # WINDOW
                     # ---------------------------------
@@ -950,6 +1115,19 @@ def process_tiff_worker(args):
                         .round_offsets()
                         .round_lengths()
                     )
+
+
+                    # ---------------------------------
+                    # GARANTIR WINDOW VÁLIDA
+                    # ---------------------------------
+
+                    if (
+                        window.width <= 0
+                        or
+                        window.height <= 0
+                    ):
+
+                        continue
 
 
                     # ---------------------------------
@@ -1011,19 +1189,24 @@ def process_tiff_worker(args):
                     # PIXELS VÁLIDOS
                     # ---------------------------------
 
-                    valid = h_chip[
+                    valid_mask = (
                         mask
                         &
                         (p_chip > 0.5)
                         &
                         (h_chip > 1.5)
-                        &
-                        (
-                            True
-                            if nodata is None
-                            else
-                            (h_chip != nodata)
+                    )
+
+
+                    if nodata is not None:
+
+                        valid_mask &= (
+                            h_chip != nodata
                         )
+
+
+                    valid = h_chip[
+                        valid_mask
                     ]
 
 
@@ -1033,7 +1216,9 @@ def process_tiff_worker(args):
                             (
                                 round(
                                     float(
-                                        np.mean(valid)
+                                        np.mean(
+                                            valid
+                                        )
                                     ),
                                     2
                                 ),
@@ -1082,7 +1267,8 @@ def process_tiff_worker(args):
 
         print(
             f"  ❌ Erro crítico worker "
-            f"{os.path.basename(tiff_path)}: {e}"
+            f"{os.path.basename(tiff_path)}: {e}",
+            flush=True
         )
 
 
@@ -1100,6 +1286,8 @@ def process_tiff_worker(args):
 def download_tiff(url):
 
     """
+    Download robusto.
+
     Retorna:
 
         (
@@ -1117,6 +1305,7 @@ def download_tiff(url):
             None,
             elapsed
         )
+
     """
 
     t0 = time.time()
@@ -1132,22 +1321,40 @@ def download_tiff(url):
 
     try:
 
-        r = requests.get(
+        # ---------------------------------------------
+        # REMOVER ARQUIVO INCOMPLETO
+        # ---------------------------------------------
+
+        if os.path.exists(
+            tmp_path
+        ):
+
+            os.remove(
+                tmp_path
+            )
+
+
+        # ---------------------------------------------
+        # DOWNLOAD
+        # ---------------------------------------------
+
+        r = HTTP.get(
             url,
             stream=True,
-            timeout=60
+            timeout=HTTP_TIMEOUT
         )
 
 
-        if r.status_code != 200:
+        # ---------------------------------------------
+        # VALIDAR HTTP
+        # ---------------------------------------------
 
-            return (
-                url,
-                None,
-                None,
-                time.time() - t0
-            )
+        r.raise_for_status()
 
+
+        # ---------------------------------------------
+        # GRAVAR
+        # ---------------------------------------------
 
         with open(
             tmp_path,
@@ -1158,11 +1365,18 @@ def download_tiff(url):
                 chunk_size=1024 * 1024
             ):
 
-                f.write(chunk)
+                if chunk:
+
+                    f.write(
+                        chunk
+                    )
+
+
+        r.close()
 
 
         # ---------------------------------------------
-        # LER BBOX DO TIFF
+        # VALIDAR TIFF
         # ---------------------------------------------
 
         with rasterio.open(
@@ -1174,6 +1388,18 @@ def download_tiff(url):
                 "EPSG:4326",
                 *src.bounds
             )
+
+
+            # Garantir que temos pelo menos
+            # as bandas utilizadas pelo algoritmo.
+
+            if src.count < 3:
+
+                raise RuntimeError(
+                    f"TIFF possui apenas "
+                    f"{src.count} bandas; "
+                    f"esperadas pelo menos 3."
+                )
 
 
         return (
@@ -1188,7 +1414,8 @@ def download_tiff(url):
 
         print(
             f"  ❌ Erro download "
-            f"{os.path.basename(url)}: {e}"
+            f"{os.path.basename(url)}: {e}",
+            flush=True
         )
 
 
@@ -1196,9 +1423,15 @@ def download_tiff(url):
             tmp_path
         ):
 
-            os.remove(
-                tmp_path
-            )
+            try:
+
+                os.remove(
+                    tmp_path
+                )
+
+            except Exception:
+
+                pass
 
 
         return (
@@ -1222,6 +1455,7 @@ print(
 
 rect = (
     s2sphere.LatLngRect.from_point_pair(
+
         s2sphere.LatLng.from_degrees(
             lat_min,
             lon_min
@@ -1231,6 +1465,7 @@ rect = (
             lat_max,
             lon_max
         )
+
     )
 )
 
@@ -1275,6 +1510,63 @@ print(
 )
 
 
+# =========================================================
+# CHECKPOINT DA LISTAGEM
+# =========================================================
+#
+# Estrutura:
+#
+# {
+#     "TOKEN": [
+#         "url1.tif",
+#         "url2.tif"
+#     ]
+# }
+#
+# Cada token é salvo imediatamente depois
+# de ser listado.
+#
+# Assim uma falha no token 106 não obriga
+# a refazer os 105 anteriores.
+# =========================================================
+
+token_listing = {}
+
+
+if os.path.exists(
+    token_checkpoint_f
+):
+
+    try:
+
+        with open(
+            token_checkpoint_f
+        ) as f:
+
+            token_listing = (
+                json.load(f)
+            )
+
+
+        if not isinstance(
+            token_listing,
+            dict
+        ):
+
+            token_listing = {}
+
+
+    except Exception:
+
+        token_listing = {}
+
+
+print(
+    f"  → Tokens já listados: "
+    f"{len(token_listing)}"
+)
+
+
 tiff_urls = []
 
 
@@ -1282,6 +1574,37 @@ for idx, token in enumerate(
     tokens,
     1
 ):
+
+    # =====================================================
+    # USAR CHECKPOINT DO TOKEN
+    # =====================================================
+
+    if token in token_listing:
+
+        urls = token_listing[
+            token
+        ]
+
+
+        print(
+            f"  [{idx}/{len(tokens)}] "
+            f"{token} → "
+            f"{len(urls)} TIFFs "
+            f"(checkpoint)"
+        )
+
+
+        tiff_urls.extend(
+            urls
+        )
+
+
+        continue
+
+
+    # =====================================================
+    # LISTAR TOKEN
+    # =====================================================
 
     prefix = (
         f"v1/geotiffs/"
@@ -1291,69 +1614,166 @@ for idx, token in enumerate(
 
     page_token = None
 
-    count = 0
+    token_urls = []
 
 
-    while True:
+    try:
 
-        params = (
-            f"prefix={prefix}"
-            f"&maxResults=1000"
-        )
+        while True:
+
+            params = {
+
+                "prefix":
+                    prefix,
+
+                "maxResults":
+                    1000
+
+            }
 
 
-        if page_token:
+            if page_token:
 
-            params += (
-                f"&pageToken={page_token}"
+                params[
+                    "pageToken"
+                ] = page_token
+
+
+            r = HTTP.get(
+
+                API_BASE,
+
+                params=params,
+
+                timeout=HTTP_TIMEOUT
+
             )
 
 
-        r = requests.get(
-            f"{API_BASE}?{params}"
-        )
-
-        r.raise_for_status()
+            r.raise_for_status()
 
 
-        data = r.json()
+            data = r.json()
 
 
-        for item in data.get(
-            "items",
-            []
-        ):
-
-            name = item["name"]
-
-
-            if name.endswith(
-                ".tif"
+            for item in data.get(
+                "items",
+                []
             ):
 
-                tiff_urls.append(
-                    f"{BUCKET_BASE}/{name}"
+                name = item[
+                    "name"
+                ]
+
+
+                if name.endswith(
+                    ".tif"
+                ):
+
+                    token_urls.append(
+                        f"{BUCKET_BASE}/{name}"
+                    )
+
+
+            page_token = (
+                data.get(
+                    "nextPageToken"
                 )
-
-                count += 1
-
-
-        page_token = (
-            data.get(
-                "nextPageToken"
             )
+
+
+            if not page_token:
+
+                break
+
+
+        # =================================================
+        # SALVAR CHECKPOINT DO TOKEN
+        # =================================================
+
+        token_listing[
+            token
+        ] = token_urls
+
+
+        tmp_listing = (
+            f"{token_checkpoint_f}.tmp"
         )
 
 
-        if not page_token:
+        with open(
+            tmp_listing,
+            "w"
+        ) as f:
 
-            break
+            json.dump(
+                token_listing,
+                f,
+                indent=2
+            )
 
 
-    print(
-        f"  [{idx}/{len(tokens)}] "
-        f"{token} → {count} TIFFs"
+        os.replace(
+            tmp_listing,
+            token_checkpoint_f
+        )
+
+
+        tiff_urls.extend(
+            token_urls
+        )
+
+
+        print(
+            f"  [{idx}/{len(tokens)}] "
+            f"{token} → "
+            f"{len(token_urls)} TIFFs"
+        )
+
+
+    except Exception as e:
+
+        print()
+
+        print(
+            f"  ❌ Falha ao listar "
+            f"o token {token}"
+        )
+
+        print(
+            f"     Tentativas automáticas: "
+            f"{HTTP_RETRIES}"
+        )
+
+        print(
+            f"     Erro: {e}"
+        )
+
+        print()
+
+        print(
+            "❌ A listagem não foi concluída."
+        )
+
+        print(
+            "   Os tokens já gravados no checkpoint "
+            "serão reaproveitados na próxima execução."
+        )
+
+        con.close()
+
+        sys.exit(1)
+
+
+# =========================================================
+# REMOVER DUPLICATAS
+# =========================================================
+
+tiff_urls = list(
+    dict.fromkeys(
+        tiff_urls
     )
+)
 
 
 print()
@@ -1388,7 +1808,7 @@ print(
 
 
 # =========================================================
-# CHECKPOINT
+# CHECKPOINT DOS TIFFs
 # =========================================================
 
 if os.path.exists(
@@ -1405,6 +1825,17 @@ if os.path.exists(
                 json.load(f)
             )
 
+
+        if not isinstance(
+            processed,
+            set
+        ):
+
+            processed = set(
+                processed
+            )
+
+
     except Exception:
 
         processed = set()
@@ -1419,6 +1850,10 @@ print(
     f"{len(processed)} já processados"
 )
 
+
+# =========================================================
+# PENDENTES
+# =========================================================
 
 pending = [
 
@@ -1454,8 +1889,6 @@ print(
 # PARÂMETROS
 # =========================================================
 
-CHECKPOINT_INTERVAL = 100
-
 BATCH_SIZE = (
     DOWNLOAD_WORKERS * 2
 )
@@ -1463,6 +1896,43 @@ BATCH_SIZE = (
 total_updates = 0
 
 t_start = time.time()
+
+failed_downloads = []
+
+zero_candidate_tiffs = []
+
+successful_tiffs = []
+
+
+# =========================================================
+# FUNÇÃO SALVAR CHECKPOINT
+# =========================================================
+
+def save_processed_checkpoint():
+
+    tmp_checkpoint = (
+        f"{checkpoint_f}.tmp"
+    )
+
+
+    with open(
+        tmp_checkpoint,
+        "w"
+    ) as f:
+
+        json.dump(
+            sorted(
+                processed
+            ),
+            f,
+            indent=2
+        )
+
+
+    os.replace(
+        tmp_checkpoint,
+        checkpoint_f
+    )
 
 
 # =========================================================
@@ -1569,16 +2039,26 @@ for batch_start in range(
 
                 print(
                     f"    ❌ {fname} "
-                    f"— falha download"
+                    f"— download falhou; "
+                    f"NÃO será colocado no checkpoint"
                 )
 
 
-                processed.add(
+                failed_downloads.append(
                     fname
                 )
 
 
+    # =====================================================
+    # SE NENHUM DOWNLOAD FUNCIONOU
+    # =====================================================
+
     if not downloaded:
+
+        print(
+            "    ⚠️ Nenhum TIFF deste batch "
+            "foi baixado com sucesso."
+        )
 
         continue
 
@@ -1586,8 +2066,29 @@ for batch_start in range(
     # =====================================================
     # B. BUSCAR CANDIDATOS
     # =====================================================
+    #
+    # IMPORTANTE:
+    #
+    # Não utilizamos:
+    #
+    #     LIMIT ... OFFSET ...
+    #
+    # sobre um conjunto que muda.
+    #
+    # Para cada TIFF, capturamos os rowids em lotes
+    # usando:
+    #
+    #     rowid > last_rowid
+    #
+    # Como os updates só acontecem depois de todos
+    # os workers deste batch terminarem, o conjunto
+    # permanece estável durante a captura.
+    #
+    # =====================================================
 
     tasks = []
+
+    tiff_candidate_counts = {}
 
 
     for (
@@ -1607,15 +2108,6 @@ for batch_start in range(
             )
         )
 
-
-        # -------------------------------------------------
-        # IMPORTANTE:
-        #
-        # Somente footprints ainda sem altura.
-        #
-        # Os footprints já enriquecidos são preservados
-        # e nunca voltam a ser processados.
-        # -------------------------------------------------
 
         total_candidates = (
             con.execute(
@@ -1638,11 +2130,21 @@ for batch_start in range(
         )
 
 
+        tiff_candidate_counts[
+            fname
+        ] = total_candidates
+
+
         if total_candidates == 0:
 
             print(
                 f"    ⏭️ {fname} "
                 f"— sem footprints pendentes"
+            )
+
+
+            zero_candidate_tiffs.append(
+                fname
             )
 
 
@@ -1670,15 +2172,16 @@ for batch_start in range(
         )
 
 
-        # ---------------------------------------------
-        # SUB-BATCHES
-        # ---------------------------------------------
+        # -------------------------------------------------
+        # CAPTURAR CANDIDATOS EM LOTES ESTÁVEIS
+        # -------------------------------------------------
 
-        for offset in range(
-            0,
-            total_candidates,
-            SUB_BATCH
-        ):
+        last_rowid = -1
+
+        captured = 0
+
+
+        while True:
 
             buildings = (
                 con.execute(
@@ -1694,7 +2197,9 @@ for batch_start in range(
 
                     WHERE
 
-                        longitude BETWEEN
+                        rowid > {last_rowid}
+
+                        AND longitude BETWEEN
                             {west} AND {east}
 
                         AND latitude BETWEEN
@@ -1702,23 +2207,54 @@ for batch_start in range(
 
                         AND p90_h IS NULL
 
-                    LIMIT {SUB_BATCH}
+                    ORDER BY rowid
 
-                    OFFSET {offset}
+                    LIMIT {SUB_BATCH}
                     """
                 ).fetchall()
             )
 
 
-            if buildings:
+            if not buildings:
 
-                tasks.append(
-                    (
-                        tmp_path,
-                        buildings
-                    )
+                break
+
+
+            tasks.append(
+                (
+                    tmp_path,
+                    buildings
                 )
+            )
 
+
+            captured += (
+                len(buildings)
+            )
+
+
+            last_rowid = (
+                buildings[-1][0]
+            )
+
+
+            if (
+                len(buildings)
+                < SUB_BATCH
+            ):
+
+                break
+
+
+        print(
+            f"      → {captured:,} "
+            f"candidatos capturados"
+        )
+
+
+    # =====================================================
+    # SE NÃO HÁ TASKS
+    # =====================================================
 
     if not tasks:
 
@@ -1732,9 +2268,18 @@ for batch_start in range(
                 tmp_path
             ):
 
-                os.remove(
-                    tmp_path
-                )
+                try:
+
+                    os.remove(
+                        tmp_path
+                    )
+
+                except Exception:
+
+                    pass
+
+
+        save_processed_checkpoint()
 
         continue
 
@@ -1746,6 +2291,8 @@ for batch_start in range(
     batch_updates = []
 
     tiff_update_counts = {}
+
+    tiff_error_counts = {}
 
 
     with ThreadPoolExecutor(
@@ -1792,7 +2339,9 @@ for batch_start in range(
             )
 
 
-            tiff_update_counts[fname] = (
+            tiff_update_counts[
+                fname
+            ] = (
                 tiff_update_counts.get(
                     fname,
                     0
@@ -1811,10 +2360,22 @@ for batch_start in range(
         count
     ) in tiff_update_counts.items():
 
+        candidates = (
+            tiff_candidate_counts.get(
+                fname,
+                0
+            )
+        )
+
+
         if count > 0:
 
             status = (
                 f"✅ {count:,} atualizações"
+            )
+
+            successful_tiffs.append(
+                fname
             )
 
         else:
@@ -1825,32 +2386,27 @@ for batch_start in range(
 
 
         print(
-            f"    🔧 {fname} — {status}"
+            f"    🔧 {fname} — "
+            f"{candidates:,} candidatos — "
+            f"{status}"
         )
 
+
+        # -------------------------------------------------
+        # IMPORTANTE:
+        #
+        # Download foi bem-sucedido e o TIFF chegou
+        # ao processamento.
+        #
+        # Portanto ele pode entrar no checkpoint,
+        # mesmo se não houver atualizações.
+        #
+        # Um download que falhou NÃO chega aqui.
+        # -------------------------------------------------
 
         processed.add(
             fname
         )
-
-
-    # =====================================================
-    # REMOVER TIFFs TEMPORÁRIOS
-    # =====================================================
-
-    for (
-        _,
-        tmp_path,
-        _
-    ) in downloaded:
-
-        if os.path.exists(
-            tmp_path
-        ):
-
-            os.remove(
-                tmp_path
-            )
 
 
     # =====================================================
@@ -1895,9 +2451,12 @@ for batch_start in range(
             SET
 
                 avg_h = h_avg,
-                p90_h  = h_p90,
-                p50_h  = h_p50,
-                p10_h  = h_p10
+
+                p90_h = h_p90,
+
+                p50_h = h_p50,
+
+                p10_h = h_p10
 
             FROM tmp_upd
 
@@ -1916,104 +2475,123 @@ for batch_start in range(
         )
 
 
-    # =====================================================
-    # E. CHECKPOINT
-    # =====================================================
-
-    if (
-        len(processed)
-        % CHECKPOINT_INTERVAL
-        < BATCH_SIZE
-    ):
-
-        with open(
-            checkpoint_f,
-            "w"
-        ) as f:
-
-            json.dump(
-                list(processed),
-                f
-            )
-
-
-        enriched_count = (
-            con.execute(
-                """
-                SELECT count(*)
-
-                FROM buildings
-
-                WHERE p90_h IS NOT NULL
-                """
-            ).fetchone()[0]
-        )
-
-
-        elapsed_total = (
-            time.time()
-            - t_start
-        )
-
-
-        rate = (
-
-            len(processed)
-            / elapsed_total
-            * 3600
-
-            if elapsed_total > 0
-            else 0
-
-        )
-
-
-        remaining_tiffs = (
-            len(pending)
-            - len(processed)
-        )
-
-
-        remaining = (
-
-            remaining_tiffs
-            /
-            (rate / 3600)
-            /
-            3600
-
-            if rate > 0
-            else 0
-
-        )
-
-
-        print()
+    else:
 
         print(
-            f"  💾 Checkpoint — "
-            f"{len(processed)}/"
-            f"{len(pending)} TIFFs | "
-            f"{enriched_count:,} "
-            f"com altura | "
-            f"~{rate:.0f} TIFFs/h | "
-            f"~{remaining:.1f}h restantes"
+            "    ⚠️ Batch sem atualizações."
         )
+
+
+    # =====================================================
+    # E. REMOVER TIFFs TEMPORÁRIOS
+    # =====================================================
+
+    for (
+        _,
+        tmp_path,
+        _
+    ) in downloaded:
+
+        if os.path.exists(
+            tmp_path
+        ):
+
+            try:
+
+                os.remove(
+                    tmp_path
+                )
+
+            except Exception:
+
+                pass
+
+
+    # =====================================================
+    # F. CHECKPOINT
+    # =====================================================
+
+    save_processed_checkpoint()
+
+
+    # =====================================================
+    # ESTATÍSTICAS DO BATCH
+    # =====================================================
+
+    enriched_count = (
+        con.execute(
+            """
+            SELECT count(*)
+
+            FROM buildings
+
+            WHERE p90_h IS NOT NULL
+            """
+        ).fetchone()[0]
+    )
+
+
+    elapsed_total = (
+        time.time()
+        - t_start
+    )
+
+
+    processed_this_run = (
+        len(processed)
+    )
+
+
+    rate = (
+
+        processed_this_run
+        /
+        elapsed_total
+        * 3600
+
+        if elapsed_total > 0
+
+        else 0
+
+    )
+
+
+    remaining_tiffs = max(
+        0,
+        len(pending)
+        -
+        (
+            len(processed)
+            -
+            (
+                len(
+                    set(tiff_urls)
+                )
+                -
+                len(
+                    set(pending)
+                )
+            )
+        )
+    )
+
+
+    print()
+
+    print(
+        f"  💾 Checkpoint — "
+        f"{len(processed)} TIFFs processados | "
+        f"{enriched_count:,} edificações "
+        f"com altura | "
+        f"{rate:.0f} TIFFs/h"
+    )
 
 
 # =========================================================
 # CHECKPOINT FINAL
 # =========================================================
 
-with open(
-    checkpoint_f,
-    "w"
-) as f:
-
-    json.dump(
-        list(processed),
-        f
-    )
+save_processed_checkpoint()
 
 
 # =========================================================
@@ -2044,6 +2622,208 @@ total_count = (
 )
 
 
+missing_count = (
+    total_count
+    -
+    enriched_count
+)
+
+
+coverage_pct = (
+
+    enriched_count
+    * 100.0
+    /
+    total_count
+
+    if total_count
+
+    else 0.0
+
+)
+
+
+# =========================================================
+# ESTATÍSTICAS DE TIFFs
+# =========================================================
+
+processed_count = len(
+    processed
+)
+
+failed_count = len(
+    failed_downloads
+)
+
+listed_count = len(
+    tiff_urls
+)
+
+pending_after = (
+
+    listed_count
+    -
+    processed_count
+
+)
+
+
+# =========================================================
+# RESUMO DO PROCESSAMENTO
+# =========================================================
+
+print()
+
+print(
+    "=" * 60
+)
+
+print(
+    "VERIFICAÇÃO FINAL DO ENRIQUECIMENTO"
+)
+
+print(
+    "=" * 60
+)
+
+print(
+    f"TIFFs listados       : "
+    f"{listed_count:,}"
+)
+
+print(
+    f"TIFFs processados    : "
+    f"{processed_count:,}"
+)
+
+print(
+    f"TIFFs com falha      : "
+    f"{failed_count:,}"
+)
+
+print(
+    f"TIFFs ainda pendentes: "
+    f"{pending_after:,}"
+)
+
+print()
+
+print(
+    f"Edificações totais   : "
+    f"{total_count:,}"
+)
+
+print(
+    f"Com altura           : "
+    f"{enriched_count:,}"
+)
+
+print(
+    f"Sem altura           : "
+    f"{missing_count:,}"
+)
+
+print(
+    f"Cobertura            : "
+    f"{coverage_pct:.2f}%"
+)
+
+print(
+    "=" * 60
+)
+
+
+# =========================================================
+# VALIDAÇÃO DE SUCESSO
+# =========================================================
+#
+# NÃO sobrescrever os Parquets se:
+#
+#   - existem TIFFs pendentes;
+#   - houve falha de download;
+#   - cobertura ficou abaixo do mínimo.
+#
+# =========================================================
+
+incomplete = False
+
+reasons = []
+
+
+if failed_count > 0:
+
+    incomplete = True
+
+    reasons.append(
+        f"{failed_count} TIFF(s) falharam no download"
+    )
+
+
+if pending_after > 0:
+
+    incomplete = True
+
+    reasons.append(
+        f"{pending_after} TIFF(s) ainda estão pendentes"
+    )
+
+
+if (
+    total_count > 0
+    and
+    coverage_pct < MIN_COVERAGE_PERCENT
+):
+
+    incomplete = True
+
+    reasons.append(
+        f"cobertura {coverage_pct:.2f}% "
+        f"< mínimo de "
+        f"{MIN_COVERAGE_PERCENT:.2f}%"
+    )
+
+
+# =========================================================
+# SE INCOMPLETO
+# =========================================================
+
+if incomplete:
+
+    print()
+
+    print(
+        "❌ ENRIQUECIMENTO INCOMPLETO"
+    )
+
+    print()
+
+    for reason in reasons:
+
+        print(
+            f"   • {reason}"
+        )
+
+
+    print()
+
+    print(
+        "Os Parquets existentes NÃO serão "
+        "sobrescritos."
+    )
+
+    print()
+
+    print(
+        "Execute novamente o script para "
+        "continuar usando os checkpoints."
+    )
+
+
+    con.close()
+
+    sys.exit(2)
+
+
 # =========================================================
 # METADATA FINAL
 # =========================================================
@@ -2059,8 +2839,17 @@ metadata = {
             "%Y-%m-%d %H:%M:%S"
         ),
 
+    "tiffs_listed":
+        listed_count,
+
     "tiffs_processed":
-        len(processed),
+        processed_count,
+
+    "tiffs_failed":
+        failed_count,
+
+    "tiffs_pending":
+        pending_after,
 
     "buildings_total":
         total_count,
@@ -2068,21 +2857,37 @@ metadata = {
     "buildings_enriched":
         enriched_count,
 
+    "buildings_missing":
+        missing_count,
+
     "coverage_pct":
         round(
-            enriched_count
-            * 100.0
-            / total_count,
+            coverage_pct,
             2
-        )
-        if total_count
-        else 0.0
+        ),
+
+    "min_coverage_required":
+        MIN_COVERAGE_PERCENT,
+
+    "download_workers":
+        DOWNLOAD_WORKERS,
+
+    "process_workers":
+        PROCESS_WORKERS,
+
+    "sub_batch":
+        SUB_BATCH
 
 }
 
 
+tmp_metadata = (
+    f"{metadata_file}.tmp"
+)
+
+
 with open(
-    metadata_file,
+    tmp_metadata,
     "w"
 ) as f:
 
@@ -2092,6 +2897,12 @@ with open(
         indent=2,
         ensure_ascii=False
     )
+
+
+os.replace(
+    tmp_metadata,
+    metadata_file
+)
 
 
 print()
@@ -2126,6 +2937,9 @@ parquet_files = sorted(
         f"{parquet_dir}/*.parquet"
     )
 )
+
+
+saved_parquets = 0
 
 
 for parquet_file in parquet_files:
@@ -2167,6 +2981,13 @@ for parquet_file in parquet_files:
     )
 
 
+    # -----------------------------------------------------
+    # IMPORTANTE:
+    #
+    # O filtro usa a mesma lógica que já existia.
+    #
+    # -----------------------------------------------------
+
     con.execute(
         f"""
         COPY (
@@ -2202,10 +3023,17 @@ for parquet_file in parquet_files:
     )
 
 
+    # -----------------------------------------------------
+    # Substituição atômica
+    # -----------------------------------------------------
+
     os.replace(
         tmp_parquet,
         parquet_file
     )
+
+
+    saved_parquets += 1
 
 
     # -----------------------------------------------------
@@ -2273,11 +3101,17 @@ for parquet_file in parquet_files:
 
 
     pct = (
+
         enriched_n
-        / total_n
-        * 100
+        /
+        total_n
+        *
+        100
+
         if total_n > 0
+
         else 0
+
     )
 
 
@@ -2329,33 +3163,43 @@ print(
 )
 
 print(
-    f"Parquets salvos    : {parquet_dir}"
+    f"Parquets salvos    : "
+    f"{saved_parquets}"
 )
 
 print(
-    f"TIFFs processados  : {len(processed)}"
+    f"TIFFs listados     : "
+    f"{listed_count}"
 )
 
 print(
-    f"Total atualizações : {total_updates:,}"
+    f"TIFFs processados  : "
+    f"{processed_count}"
 )
 
 print(
-    f"Edificações        : {total_count:,}"
+    f"Total atualizações : "
+    f"{total_updates:,}"
 )
 
 print(
-    f"Com altura         : {enriched_count:,}"
+    f"Edificações        : "
+    f"{total_count:,}"
+)
+
+print(
+    f"Com altura         : "
+    f"{enriched_count:,}"
 )
 
 print(
     f"Sem altura         : "
-    f"{total_count - enriched_count:,}"
+    f"{missing_count:,}"
 )
 
 print(
     f"Cobertura          : "
-    f"{metadata['coverage_pct']:.2f}%"
+    f"{coverage_pct:.2f}%"
 )
 
 print(
@@ -2364,6 +3208,14 @@ print(
 )
 
 print()
+
+print(
+    "=" * 60
+)
+
+print(
+    "✔️ PROCESSAMENTO FINALIZADO COM SUCESSO"
+)
 
 print(
     "=" * 60

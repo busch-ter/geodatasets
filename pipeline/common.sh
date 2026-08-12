@@ -2,6 +2,8 @@
 
 set -euo pipefail
 
+export PATH="/home/jovyan/.local/bin:/opt/conda/bin:$PATH"
+
 export MC_CONFIG_DIR="${HOME}/.mc"
 mkdir -p "$MC_CONFIG_DIR"
 

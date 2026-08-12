@@ -1,5 +1,15 @@
 #!/usr/bin/env bash
 
+# =========================================================
+# OPEN BUILDINGS
+# =========================================================
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+source "${SCRIPT_DIR}/../common.sh"
+
+set -u
+
 set -euo pipefail
 
 # =========================================================
@@ -73,7 +83,8 @@ run_footprints() {
     echo "=================================================="
     echo
 
-    ./bldg/build_uf_footprints.sh "$UF"
+    #./bldg/build_uf_footprints.sh "$UF"
+    "${SCRIPT_DIR}/build_uf_footprints.sh" "$UF"
 }
 
 # =========================================================
@@ -88,7 +99,8 @@ run_heights() {
     echo "=================================================="
     echo
 
-    ./bldg/enrich_uf_heights.sh "$UF" "$YEAR"
+    #./bldg/enrich_uf_heights.sh "$UF" "$YEAR"
+    "${SCRIPT_DIR}/enrich_uf_heights.sh" "$UF" "$YEAR"
 }
 
 # =========================================================
