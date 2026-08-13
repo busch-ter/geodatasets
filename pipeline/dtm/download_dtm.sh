@@ -1,14 +1,61 @@
 # =========================================================
 # DTM — download_dtm.sh
+#
+# FABDEM
+#
+# CACHE PERMANENTE:
+#
+#   /mnt/cache/dtm_fabdem/
+#
+#       zips/
+#           N00W060-N10W050_FABDEM_V1-2.zip
+#           ...
+#
+#       fabdem_am/
+#           index-geo.json
+#
+#       fabdem_pa/
+#           index-geo.json
+#
+#
+# NÃO EXISTE MAIS:
+#
+#       fabdem_extract/
+#
+#
+# TIFFs são sempre temporários.
+#
+# Fluxo:
+#
+#   ZIP
+#     ↓
+#   extração temporária
+#     ↓
+#   upload MinIO
+#     ↓
+#   remoção do TIFF
+#
+# Somente os ZIPs e index-geo.json permanecem no cache.
+#
 # =========================================================
 
 #!/usr/bin/env bash
 
 set -euo pipefail
 
+
+# =========================================================
+# SCRIPT / COMMON
+# =========================================================
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 source "${SCRIPT_DIR}/../common.sh"
+
+
+# =========================================================
+# ARGUMENTO
+# =========================================================
 
 TARGET_STATE="${1:-}"
 
@@ -29,7 +76,7 @@ setup_minio
 
 
 # =========================================================
-# CONFIG
+# CONFIGURAÇÃO
 # =========================================================
 
 BASE_URL="https://data.bris.ac.uk/datasets/s5hqmjcdj8yo2ibzi9b4ew3sn"
@@ -38,24 +85,17 @@ CACHE_BASE_DIR="${TMP_BASE_DIR}/dtm_fabdem"
 
 ZIP_CACHE_DIR="${CACHE_BASE_DIR}/zips"
 
-# =========================================================
-# CACHE GLOBAL PERMANENTE DOS TIFFs
-# =========================================================
-
-EXTRACT_DIR="${CACHE_BASE_DIR}/fabdem_extract"
-
-
-# =========================================================
-# INDEXADOR
-# =========================================================
-
 INDEXER_PY="${SCRIPT_DIR}/../create_global_tile_index.py"
 
 MINIO_BASE="home/root/dem-datasets/dtm"
 
 
+# =========================================================
+# DIRETÓRIOS
+# =========================================================
+
+mkdir -p "$CACHE_BASE_DIR"
 mkdir -p "$ZIP_CACHE_DIR"
-mkdir -p "$EXTRACT_DIR"
 
 
 # =========================================================
@@ -64,7 +104,10 @@ mkdir -p "$EXTRACT_DIR"
 
 if [[ ! -f "$INDEXER_PY" ]]; then
 
-    echo "❌ Não encontrado: $INDEXER_PY"
+    echo
+    echo "❌ Arquivo não encontrado:"
+    echo "   $INDEXER_PY"
+    echo
 
     exit 1
 
@@ -72,93 +115,166 @@ fi
 
 
 # =========================================================
-# TESTA ZIP
+# TESTAR ZIP
 # =========================================================
 
 test_zip() {
 
     local zipfile="$1"
 
-    "$PYTHON" - <<EOF
-import zipfile
+
+    "$PYTHON" - "$zipfile" <<'PY'
+
 import sys
+import zipfile
+
+
+zipfile_path = sys.argv[1]
+
 
 try:
 
-    z = zipfile.ZipFile(r"""$zipfile""")
+    with zipfile.ZipFile(zipfile_path) as z:
 
-    bad = z.testzip()
+        bad = z.testzip()
 
-    if bad is not None:
-        sys.exit(1)
+        if bad is not None:
 
-except Exception:
+            print(
+                f"Arquivo corrompido dentro do ZIP: {bad}",
+                file=sys.stderr
+            )
+
+            sys.exit(1)
+
+
+except Exception as exc:
+
+    print(
+        f"Falha ao validar ZIP: {exc}",
+        file=sys.stderr
+    )
+
     sys.exit(1)
-EOF
+
+PY
 
 }
 
 
 # =========================================================
-# EXTRAI TILE DIRETAMENTE NO CACHE GLOBAL
+# DOWNLOAD ZIP
 # =========================================================
 
-extract_tile() {
+download_zip() {
 
-    local zipfile="$1"
-    local tile="$2"
-    local outdir="$3"
+    local zip="$1"
 
-    "$PYTHON" - <<EOF
-import zipfile
-import os
-import shutil
+    local zip_path="${ZIP_CACHE_DIR}/${zip}"
 
-zip_path = r"""$zipfile"""
-tile = r"""$tile"""
-outdir = r"""$outdir"""
+    local tmp_path="${zip_path}.download"
 
-os.makedirs(outdir, exist_ok=True)
 
-with zipfile.ZipFile(zip_path) as z:
+    # -----------------------------------------------------
+    # JÁ EXISTE
+    # -----------------------------------------------------
 
-    for member in z.namelist():
+    if [[ -f "$zip_path" ]]; then
 
-        name = os.path.basename(member)
+        echo
+        echo "♻️ ZIP já existe no cache:"
+        echo "   $zip"
 
-        if tile in name and name.endswith(".tif"):
 
-            final_path = os.path.join(
-                outdir,
-                name
-            )
+        if test_zip "$zip_path"; then
 
-            if os.path.exists(final_path):
-                continue
+            echo "✔ ZIP válido"
 
-            extracted = z.extract(
-                member,
-                outdir
-            )
+            return 0
 
-            if extracted != final_path:
+        fi
 
-                if os.path.exists(final_path):
-                    os.remove(final_path)
 
-                shutil.move(
-                    extracted,
-                    final_path
-                )
+        echo "⚠️ ZIP inválido."
 
-            print(name)
-EOF
+        echo "→ Removendo:"
+        echo "   $zip_path"
+
+        rm -f "$zip_path"
+
+    fi
+
+
+    # -----------------------------------------------------
+    # DOWNLOAD
+    # -----------------------------------------------------
+
+    echo
+    echo "⬇️ Download ZIP:"
+    echo "   $zip"
+
+
+    rm -f "$tmp_path"
+
+
+    if ! download_with_progress \
+        "${BASE_URL}/${zip}" \
+        "$tmp_path"
+    then
+
+        echo
+        echo "❌ Falha no download:"
+        echo "   $zip"
+
+        rm -f "$tmp_path"
+
+        return 1
+
+    fi
+
+
+    # -----------------------------------------------------
+    # VALIDAR
+    # -----------------------------------------------------
+
+    echo
+    echo "→ Validando ZIP..."
+
+
+    if ! test_zip "$tmp_path"; then
+
+        echo
+        echo "❌ ZIP inválido:"
+        echo "   $zip"
+
+        rm -f "$tmp_path"
+
+        return 1
+
+    fi
+
+
+    # -----------------------------------------------------
+    # MOVER PARA CACHE
+    # -----------------------------------------------------
+
+    mv \
+        "$tmp_path" \
+        "$zip_path"
+
+
+    echo
+    echo "✔ ZIP armazenado:"
+    echo "   $zip_path"
+
+
+    return 0
 
 }
 
 
 # =========================================================
-# GERA TILES
+# GERAR TILES
 # =========================================================
 
 generate_tiles() {
@@ -169,15 +285,15 @@ generate_tiles() {
 
 
 # =========================================================
-# GERA COORD LABELS
+# LABEL DE COORDENADA FABDEM
 # =========================================================
 
 fabdem_coord_label() {
 
-    local value=$1
-    local positive_prefix=$2
-    local negative_prefix=$3
-    local digits=$4
+    local value="$1"
+    local positive_prefix="$2"
+    local negative_prefix="$3"
+    local digits="$4"
 
 
     if (( value == 0 )); then
@@ -187,12 +303,14 @@ fabdem_coord_label() {
             "$digits" \
             0
 
+
     elif (( value > 0 )); then
 
         printf "%s%0*d" \
             "$positive_prefix" \
             "$digits" \
             "$value"
+
 
     else
 
@@ -207,40 +325,103 @@ fabdem_coord_label() {
 
 
 # =========================================================
-# CONVERTE TILE PARA ZIP
+# TILE → NOME REAL DO TIFF
+#
+# Exemplo:
+#
+#   S10W069
+#
+# vira:
+#
+#   S10W069_FABDEM_V1-2.tif
+# =========================================================
+
+tile_to_tif_name() {
+
+    local tile="$1"
+
+    printf "%s_FABDEM_V1-2.tif\n" "$tile"
+
+}
+
+
+# =========================================================
+# TILE → ZIP
+#
+# Exemplo:
+#
+#   S05W060
+#
+# pertence ao ZIP:
+#
+#   S00W060-S10W050_FABDEM_V1-2.zip
 # =========================================================
 
 fabdem_tile_to_zip() {
 
     local tile="$1"
 
-    local lat=${tile:1:2}
-    local lon=${tile:4:3}
+
+    local lat
+    local lon
+
+    local lat_start
+    local lat_end
+
+    local lon_start
+    local lon_end
+
+    local LAT1
+    local LAT2
+    local LON1
+    local LON2
 
 
-    [[ ${tile:0:1} == "S" ]] &&
-        lat=$((-10#$lat))
+    # -----------------------------------------------------
+    # EXTRAI COORDENADAS
+    # -----------------------------------------------------
 
-    [[ ${tile:0:1} == "N" ]] &&
-        lat=$((10#$lat))
+    local lat_text="${tile:1:2}"
+    local lon_text="${tile:4:3}"
 
-    [[ ${tile:3:1} == "W" ]] &&
-        lon=$((-10#$lon))
 
-    [[ ${tile:3:1} == "E" ]] &&
-        lon=$((10#$lon))
+    if [[ "${tile:0:1}" == "S" ]]; then
+
+        lat=$((-10#$lat_text))
+
+    else
+
+        lat=$((10#$lat_text))
+
+    fi
+
+
+    if [[ "${tile:3:1}" == "W" ]]; then
+
+        lon=$((-10#$lon_text))
+
+    else
+
+        lon=$((10#$lon_text))
+
+    fi
 
 
     # -----------------------------------------------------
     # BLOCO LATITUDE
+    #
+    # FABDEM usa blocos de 10 graus.
     # -----------------------------------------------------
 
     if (( lat < 0 )); then
 
         lat_start=$(( (lat / 10) * 10 ))
 
-        (( lat_start > lat )) &&
+        if (( lat_start > lat )); then
+
             lat_start=$((lat_start - 10))
+
+        fi
 
     else
 
@@ -260,8 +441,11 @@ fabdem_tile_to_zip() {
 
         lon_start=$(( (lon / 10) * 10 ))
 
-        (( lon_start > lon )) &&
+        if (( lon_start > lon )); then
+
             lon_start=$((lon_start - 10))
+
+        fi
 
     else
 
@@ -273,12 +457,17 @@ fabdem_tile_to_zip() {
     lon_end=$((lon_start + 10))
 
 
+    # -----------------------------------------------------
+    # LABELS
+    # -----------------------------------------------------
+
     LAT1=$(fabdem_coord_label \
         "$lat_start" \
         N \
         S \
         2
     )
+
 
     LAT2=$(fabdem_coord_label \
         "$lat_end" \
@@ -287,12 +476,14 @@ fabdem_tile_to_zip() {
         2
     )
 
+
     LON1=$(fabdem_coord_label \
         "$lon_start" \
         E \
         W \
         3
     )
+
 
     LON2=$(fabdem_coord_label \
         "$lon_end" \
@@ -302,178 +493,284 @@ fabdem_tile_to_zip() {
     )
 
 
-    echo "${LAT1}${LON1}-${LAT2}${LON2}_FABDEM_V1-2.zip"
+    printf \
+        "%s%s-%s%s_FABDEM_V1-2.zip\n" \
+        "$LAT1" \
+        "$LON1" \
+        "$LAT2" \
+        "$LON2"
 
 }
 
 
 # =========================================================
-# GERA ZIPS NECESSÁRIOS
+# GERAR ZIPS NECESSÁRIOS A PARTIR DOS TILES
 # =========================================================
 
-generate_required_zips() {
-
-    local lat_min=$1
-    local lat_max=$2
-    local lon_min=$3
-    local lon_max=$4
+generate_required_zips_from_tiles() {
 
     declare -A seen
 
 
-    while read -r tile; do
+    for tile in "$@"; do
 
-        zip=$(fabdem_tile_to_zip "$tile")
+        local zip
+
+        zip="$(fabdem_tile_to_zip "$tile")"
 
 
-        if [[ -z "${seen[$zip]+_}" ]]; then
+        if [[ -z "${seen[$zip]+x}" ]]; then
 
-            echo "$zip"
+            printf "%s\n" "$zip"
 
-            seen[$zip]=1
+            seen["$zip"]=1
 
         fi
 
-    done < <(
-
-        generate_tiles \
-            "$lat_min" \
-            "$lat_max" \
-            "$lon_min" \
-            "$lon_max"
-
-    )
+    done
 
 }
 
 
 # =========================================================
-# DOWNLOAD ZIP
+# EXTRAIR TIFF DE UM ZIP
+#
+# IMPORTANTE:
+#
+# O ZIP contém:
+#
+#   S07W065_FABDEM_V1-2.tif
+#
+# Nunca:
+#
+#   S07W065.tif
+#
+# Portanto a busca é baseada no nome físico correto.
 # =========================================================
 
-download_zip() {
+extract_tile_from_zip() {
+
+    local zip_path="$1"
+    local tile="$2"
+    local state_dir="$3"
+
+
+    local tif_name
+
+    tif_name="$(tile_to_tif_name "$tile")"
+
+
+    "$PYTHON" - "$zip_path" "$tif_name" "$state_dir" <<'PY'
+
+import os
+import shutil
+import sys
+import zipfile
+
+
+zip_path = sys.argv[1]
+target_name = sys.argv[2]
+outdir = sys.argv[3]
+
+
+os.makedirs(outdir, exist_ok=True)
+
+
+with zipfile.ZipFile(zip_path) as z:
+
+    matches = []
+
+    for member in z.namelist():
+
+        if os.path.basename(member) == target_name:
+
+            matches.append(member)
+
+
+    if not matches:
+
+        print(
+            f"❌ TIFF não encontrado no ZIP: {target_name}",
+            file=sys.stderr
+        )
+
+        sys.exit(1)
+
+
+    member = matches[0]
+
+    final_path = os.path.join(
+        outdir,
+        target_name
+    )
+
+
+    if os.path.exists(final_path):
+
+        print(target_name)
+
+        sys.exit(0)
+
+
+    extracted_path = z.extract(
+        member,
+        outdir
+    )
+
+
+    extracted_path = os.path.abspath(
+        extracted_path
+    )
+
+
+    final_path = os.path.abspath(
+        final_path
+    )
+
+
+    if extracted_path != final_path:
+
+        if os.path.exists(final_path):
+
+            os.remove(final_path)
+
+
+        shutil.move(
+            extracted_path,
+            final_path
+        )
+
+
+    print(target_name)
+
+PY
+
+}
+
+
+# =========================================================
+# EXTRAIR VÁRIOS TILES
+# =========================================================
+
+extract_tiles_from_zip() {
 
     local zip="$1"
+    local state_dir="$2"
+
+    shift 2
+
 
     local zip_path="${ZIP_CACHE_DIR}/${zip}"
 
 
-    if [[ -f "$zip_path" ]]; then
+    if [[ ! -f "$zip_path" ]]; then
 
-        echo "⏭️ ZIP já em cache"
+        echo
+        echo "❌ ZIP não encontrado:"
+        echo "   $zip_path"
 
-        if test_zip "$zip_path"; then
+        return 1
 
-            echo "✔ ZIP válido"
+    fi
 
-            return 0
+
+    for tile in "$@"; do
+
+        local tif_name
+
+        tif_name="$(tile_to_tif_name "$tile")"
+
+
+        if [[ -f "${state_dir}/${tif_name}" ]]; then
+
+            echo "⏭️ TIFF já extraído:"
+            echo "   $tif_name"
+
+            continue
 
         fi
 
 
-        echo "❌ ZIP corrompido → removendo"
-
-        rm -f "$zip_path"
-
-    fi
+        echo
+        echo "→ Extraindo:"
+        echo "   $tif_name"
 
 
-    echo "⬇️ Download ZIP: $zip"
+        if ! extract_tile_from_zip \
+            "$zip_path" \
+            "$tile" \
+            "$state_dir"
+        then
 
+            echo
+            echo "❌ Falha ao extrair:"
+            echo "   $tif_name"
 
-    if ! download_with_progress \
-        "${BASE_URL}/${zip}" \
-        "$zip_path"
-    then
+            return 1
 
-        echo "❌ Falha download: $zip"
+        fi
 
-        rm -f "$zip_path"
-
-        return 1
-
-    fi
-
-
-    echo "📥 Download: 100%"
-
-    echo "→ Validando ZIP..."
-
-
-    if ! test_zip "$zip_path"; then
-
-        echo "❌ ZIP corrompido após download"
-
-        rm -f "$zip_path"
-
-        return 1
-
-    fi
-
-
-    echo "✔ ZIP válido"
-
-    return 0
+    done
 
 }
 
 
 # =========================================================
-# LOCALIZAR TIFF NO CACHE GLOBAL
-# =========================================================
-
-find_global_tif() {
-
-    local tile="$1"
-
-    find "$EXTRACT_DIR" \
-        -type f \
-        -name "${tile}*.tif" \
-        2>/dev/null |
-        head -n 1
-
-}
-
-
-# =========================================================
-# LER TIFFs REFERENCIADOS PELO INDEX-GEO.JSON
+# LER TIFFs DO INDEX-GEO.JSON
 #
-# O index pode ter estruturas diferentes dependendo da
-# versão do indexador. Por isso procuramos recursivamente
-# qualquer string terminada em .tif.
+# O índice contém nomes físicos dos arquivos:
+#
+#   S10W069_FABDEM_V1-2.tif
+#
+# Retornamos os nomes físicos.
 # =========================================================
 
 get_index_tifs() {
 
     local index_file="$1"
 
+
     "$PYTHON" - "$index_file" <<'PY'
+
 import json
 import os
 import sys
 
+
 index_file = sys.argv[1]
 
-with open(index_file, encoding="utf-8") as f:
+
+with open(
+    index_file,
+    encoding="utf-8"
+) as f:
+
     data = json.load(f)
 
+
 found = set()
+
 
 def walk(obj):
 
     if isinstance(obj, dict):
 
         for value in obj.values():
+
             walk(value)
+
 
     elif isinstance(obj, list):
 
         for value in obj:
+
             walk(value)
+
 
     elif isinstance(obj, str):
 
         value = obj.strip()
+
 
         if value.lower().endswith(".tif"):
 
@@ -483,6 +780,7 @@ def walk(obj):
 
 
 walk(data)
+
 
 for item in sorted(found):
 
@@ -494,22 +792,38 @@ PY
 
 
 # =========================================================
-# LIMPA TIFFs DO DIRETÓRIO DA UF
+# TIFF → TILE LÓGICO
 #
-# Mantém SOMENTE index-geo.json.
+# S10W069_FABDEM_V1-2.tif
+#
+# →
+#
+# S10W069
+# =========================================================
+
+tif_to_tile() {
+
+    local tif_name="$1"
+
+
+    printf "%s\n" \
+        "${tif_name%_FABDEM_V1-2.tif}"
+
+}
+
+
+# =========================================================
+# LIMPAR TIFFs DO DIRETÓRIO DA UF
 # =========================================================
 
 cleanup_state_tifs() {
 
     local state_dir="$1"
 
-    find "$state_dir" \
-        -type f \
-        -name "*.tif" \
-        -delete
 
     find "$state_dir" \
-        -type l \
+        -maxdepth 1 \
+        -type f \
         -name "*.tif" \
         -delete
 
@@ -517,10 +831,87 @@ cleanup_state_tifs() {
 
 
 # =========================================================
-# PREPARAR TIFFS DA UF A PARTIR DO INDEX EXISTENTE
+# UPLOAD TIFFs
 # =========================================================
 
-prepare_existing_state() {
+upload_state_tifs() {
+
+    local state_dir="$1"
+    local dest="$2"
+
+
+    shopt -s nullglob
+
+
+    local tif_path
+
+
+    for tif_path in "$state_dir"/*.tif; do
+
+        local tif_name
+
+        tif_name="$(basename "$tif_path")"
+
+
+        if "$MC" stat \
+            "${dest}/${tif_name}" \
+            >/dev/null 2>&1
+        then
+
+            echo "⏭️ MinIO já possui:"
+            echo "   $tif_name"
+
+        else
+
+            echo "→ Upload:"
+            echo "   $tif_name"
+
+
+            "$MC" cp \
+                "$tif_path" \
+                "${dest}/"
+
+        fi
+
+    done
+
+
+    shopt -u nullglob
+
+}
+
+
+# =========================================================
+# CASO EXISTENTE
+#
+# UF já possui:
+#
+#   fabdem_<UF>/index-geo.json
+#
+# Então:
+#
+#   NÃO recalcular BBOX
+#   NÃO recalcular tiles
+#   NÃO regenerar índice
+#
+# Apenas:
+#
+#   index
+#      ↓
+#   tiles
+#      ↓
+#   ZIPs
+#      ↓
+#   download se necessário
+#      ↓
+#   extração temporária
+#      ↓
+#   upload
+#      ↓
+#   remove TIFF
+# =========================================================
+
+process_existing_state() {
 
     local state="$1"
     local state_dir="$2"
@@ -530,19 +921,21 @@ prepare_existing_state() {
 
     echo
     echo "=================================================="
-    echo "REUTILIZAÇÃO DE ESTADO EXISTENTE"
+    echo "♻️ REUTILIZAÇÃO DA UF"
     echo "=================================================="
 
-    echo "UF    : $state"
-    echo "Índice: $index_file"
+    echo
+    echo "UF:"
+    echo "   $state"
+
+    echo
+    echo "Índice:"
+    echo "   $index_file"
 
 
-    if [[ ! -f "$index_file" ]]; then
-
-        return 1
-
-    fi
-
+    # -----------------------------------------------------
+    # LER TIFFs DO ÍNDICE
+    # -----------------------------------------------------
 
     mapfile -t INDEX_TIFS < <(
         get_index_tifs "$index_file"
@@ -551,7 +944,8 @@ prepare_existing_state() {
 
     if [[ ${#INDEX_TIFS[@]} -eq 0 ]]; then
 
-        echo "⚠️ Nenhum TIFF encontrado no index-geo.json"
+        echo
+        echo "❌ Nenhum TIFF encontrado no índice."
 
         return 1
 
@@ -559,173 +953,61 @@ prepare_existing_state() {
 
 
     echo
-    echo "→ TIFFs referenciados pelo índice:"
-    echo "  ${#INDEX_TIFS[@]}"
+    echo "TIFFs no índice:"
+    echo "   ${#INDEX_TIFS[@]}"
 
 
     # -----------------------------------------------------
-    # LIMPA EVENTUAIS TIFFs ANTIGOS
+    # CONVERTER PARA TILES
     # -----------------------------------------------------
 
-    cleanup_state_tifs "$state_dir"
-
-
-    # -----------------------------------------------------
-    # RECUPERA TIFFs DO CACHE GLOBAL
-    # -----------------------------------------------------
-
-    MISSING_INDEX_TIFS=()
+    INDEX_TILES=()
 
 
     for tif_name in "${INDEX_TIFS[@]}"; do
 
-        GLOBAL_TIF="${EXTRACT_DIR}/${tif_name}"
-
-
-        if [[ -f "$GLOBAL_TIF" ]]; then
-
-            echo "♻️ Cache global: $tif_name"
-
-            cp \
-                "$GLOBAL_TIF" \
-                "${state_dir}/${tif_name}"
-
-            continue
-
-        fi
-
-
-        # -------------------------------------------------
-        # PROCURA MAIS AMPLA
-        # -------------------------------------------------
-
-        FOUND_TIF=$(find "$EXTRACT_DIR" \
-            -type f \
-            -name "$tif_name" \
-            2>/dev/null |
-            head -n 1 || true)
-
-
-        if [[ -n "$FOUND_TIF" ]]; then
-
-            echo "♻️ Cache global: $tif_name"
-
-            cp \
-                "$FOUND_TIF" \
-                "${state_dir}/${tif_name}"
-
-            continue
-
-        fi
-
-
-        # -------------------------------------------------
-        # NÃO ENCONTRADO NO CACHE GLOBAL
-        # -------------------------------------------------
-
-        echo "⚠️ TIFF não encontrado no cache global:"
-        echo "   $tif_name"
-
-        MISSING_INDEX_TIFS+=(
-            "$tif_name"
+        INDEX_TILES+=(
+            "$(tif_to_tile "$tif_name")"
         )
 
     done
 
 
     # -----------------------------------------------------
-    # RECUPERAR DO MINIO O QUE NÃO ESTÁ NO CACHE
+    # LIMPAR TIFFs ANTIGOS
     # -----------------------------------------------------
 
-    if [[ ${#MISSING_INDEX_TIFS[@]} -gt 0 ]]; then
-
-        echo
-        echo "→ TIFFs ausentes no cache global:"
-        echo "  ${#MISSING_INDEX_TIFS[@]}"
-
-        for tif_name in "${MISSING_INDEX_TIFS[@]}"; do
-
-            echo "→ Procurando no MinIO: $tif_name"
-
-
-            if "$MC" stat \
-                "${dest}/${tif_name}" \
-                >/dev/null 2>&1
-            then
-
-                echo "♻️ Recuperando do MinIO → cache global"
-
-                TMP_TIF="${EXTRACT_DIR}/.${tif_name}.tmp"
-
-
-                "$MC" cp \
-                    "${dest}/${tif_name}" \
-                    "$TMP_TIF"
-
-
-                if [[ -f "$TMP_TIF" ]]; then
-
-                    mv \
-                        "$TMP_TIF" \
-                        "${EXTRACT_DIR}/${tif_name}"
-
-                    cp \
-                        "${EXTRACT_DIR}/${tif_name}" \
-                        "${state_dir}/${tif_name}"
-
-                fi
-
-            else
-
-                echo "❌ TIFF não encontrado no cache nem no MinIO:"
-                echo "   $tif_name"
-
-                return 1
-
-            fi
-
-        done
-
-    fi
+    cleanup_state_tifs "$state_dir"
 
 
     # -----------------------------------------------------
-    # UPLOAD DOS TIFFs
+    # DETERMINAR ZIPs
     # -----------------------------------------------------
+
+    mapfile -t REQUIRED_ZIPS < <(
+        generate_required_zips_from_tiles \
+            "${INDEX_TILES[@]}"
+    )
+
 
     echo
-    echo "→ Carregando TIFFs no MinIO..."
+    echo "ZIPs necessários:"
+    echo "   ${#REQUIRED_ZIPS[@]}"
 
 
-    for tif_name in "${INDEX_TIFS[@]}"; do
+    # -----------------------------------------------------
+    # DOWNLOAD DOS ZIPs AUSENTES
+    # -----------------------------------------------------
 
-        LOCAL_TIF="${state_dir}/${tif_name}"
+    for zip in "${REQUIRED_ZIPS[@]}"; do
 
+        if ! download_zip "$zip"; then
 
-        if [[ ! -f "$LOCAL_TIF" ]]; then
-
-            echo "❌ TIFF local não encontrado:"
-            echo "   $LOCAL_TIF"
+            echo
+            echo "❌ Não foi possível obter:"
+            echo "   $zip"
 
             return 1
-
-        fi
-
-
-        if "$MC" stat \
-            "${dest}/${tif_name}" \
-            >/dev/null 2>&1
-        then
-
-            echo "⏭️ MinIO já possui: $tif_name"
-
-        else
-
-            echo "→ Upload: $tif_name"
-
-            "$MC" cp \
-                "$LOCAL_TIF" \
-                "${dest}/"
 
         fi
 
@@ -733,11 +1015,88 @@ prepare_existing_state() {
 
 
     # -----------------------------------------------------
-    # UPLOAD DO ÍNDICE
+    # EXTRAIR TODOS OS TIFFs
+    # -----------------------------------------------------
+
+    for tile in "${INDEX_TILES[@]}"; do
+
+        local tif_name
+
+        tif_name="$(tile_to_tif_name "$tile")"
+
+
+        if [[ -f "${state_dir}/${tif_name}" ]]; then
+
+            continue
+
+        fi
+
+
+        local zip
+
+        zip="$(fabdem_tile_to_zip "$tile")"
+
+
+        if ! extract_tile_from_zip \
+            "${ZIP_CACHE_DIR}/${zip}" \
+            "$tile" \
+            "$state_dir"
+        then
+
+            echo
+            echo "❌ Falha ao extrair:"
+            echo "   $tif_name"
+
+            return 1
+
+        fi
+
+    done
+
+
+    # -----------------------------------------------------
+    # CONFERÊNCIA
+    # -----------------------------------------------------
+
+    for tif_name in "${INDEX_TIFS[@]}"; do
+
+        if [[ ! -f "${state_dir}/${tif_name}" ]]; then
+
+            echo
+            echo "❌ TIFF esperado não foi extraído:"
+            echo "   $tif_name"
+
+            return 1
+
+        fi
+
+    done
+
+
+    # -----------------------------------------------------
+    # UPLOAD
     # -----------------------------------------------------
 
     echo
-    echo "→ Upload index-geo.json"
+    echo "→ Publicando TIFFs no MinIO"
+
+
+    upload_state_tifs \
+        "$state_dir" \
+        "$dest"
+
+
+    # -----------------------------------------------------
+    # INDEX
+    #
+    # NÃO REGERAR.
+    #
+    # Apenas garantir que está publicado.
+    # -----------------------------------------------------
+
+    echo
+    echo "→ Publicando index-geo.json existente"
+
 
     "$MC" cp \
         "$index_file" \
@@ -745,24 +1104,27 @@ prepare_existing_state() {
 
 
     # -----------------------------------------------------
-    # LIMPAR TIFFs LOCAIS
+    # LIMPEZA
     # -----------------------------------------------------
 
     echo
-    echo "→ Limpando TIFFs temporários da UF"
+    echo "→ Removendo TIFFs extraídos"
+
 
     cleanup_state_tifs "$state_dir"
 
 
     echo
-    echo "✔ Estado reutilizado:"
-    echo "  $state"
+    echo "✔ UF reutilizada:"
+    echo "   $state"
 
-    echo "✔ TIFFs preservados no cache global:"
-    echo "  $EXTRACT_DIR"
+    echo
+    echo "✔ ZIPs mantidos em:"
+    echo "   $ZIP_CACHE_DIR"
 
+    echo
     echo "✔ Somente index-geo.json permanece em:"
-    echo "  $state_dir"
+    echo "   $state_dir"
 
 
     return 0
@@ -771,15 +1133,30 @@ prepare_existing_state() {
 
 
 # =========================================================
-# PROCESSAMENTO
+# PROCESSAMENTO DE UMA UF NOVA
 # =========================================================
 
-for state in "${STATES_TO_PROCESS[@]}"; do
+process_new_state() {
+
+    local state="$1"
+    local state_dir="$2"
+    local index_file="$3"
+    local dest="$4"
 
 
-    # =====================================================
+    echo
+    echo "=================================================="
+    echo "🆕 NOVA UF"
+    echo "=================================================="
+
+    echo
+    echo "UF:"
+    echo "   $state"
+
+
+    # -----------------------------------------------------
     # BBOX
-    # =====================================================
+    # -----------------------------------------------------
 
     read LAT_MIN LAT_MAX LON_MIN LON_MAX <<< "$(
         "$PYTHON" \
@@ -793,97 +1170,24 @@ for state in "${STATES_TO_PROCESS[@]}"; do
           -z "$LON_MIN" ||
           -z "$LON_MAX" ]]; then
 
-        echo "❌ Não foi possível obter bbox para $state"
+        echo
+        echo "❌ Não foi possível obter BBOX:"
+        echo "   $state"
 
-        exit 1
+        return 1
 
     fi
 
 
-    echo "BBox $state:"
-    echo "  LAT: $LAT_MIN $LAT_MAX"
-    echo "  LON: $LON_MIN $LON_MAX"
-
-
-    STATE_LOWER=$(echo "$state" |
-        tr '[:upper:]' '[:lower:]')
-
-
-    DEST="${MINIO_ALIAS}/${MINIO_BUCKET}/${MINIO_BASE}/fabdem-dtm-${STATE_LOWER}"
-
-
-    # =====================================================
-    # DIRETÓRIO DA UF
-    # =====================================================
-
-    STATE_TIF_DIR="${CACHE_BASE_DIR}/fabdem_state_tifs_${STATE_LOWER}"
-
-    mkdir -p "$STATE_TIF_DIR"
-
-
-    INDEX_FILE="${STATE_TIF_DIR}/index-geo.json"
-
-
     echo
-    echo "=================================================="
-    echo "Estado : $state"
-    echo "Destino: $DEST"
-    echo "=================================================="
+    echo "BBox:"
+    echo "   LAT: $LAT_MIN $LAT_MAX"
+    echo "   LON: $LON_MIN $LON_MAX"
 
 
-    # =====================================================
-    # CASO 1
-    #
-    # A UF JÁ POSSUI index-geo.json.
-    #
-    # Nesse caso NÃO recalculamos os tiles.
-    #
-    # Usamos o índice existente para saber exatamente
-    # quais TIFFs devem ser recuperados do cache global.
-    # =====================================================
-
-    if [[ -f "$INDEX_FILE" ]]; then
-
-        echo
-        echo "✔ index-geo.json já existe para $state"
-
-        echo
-        echo "→ Reutilizando índice existente"
-
-
-        if prepare_existing_state \
-            "$state" \
-            "$STATE_TIF_DIR" \
-            "$INDEX_FILE" \
-            "$DEST"
-        then
-
-            continue
-
-        fi
-
-
-        echo
-        echo "⚠️ Não foi possível reutilizar o índice existente."
-
-        echo "→ Reprocessando estado."
-
-    fi
-
-
-    # =====================================================
-    # CASO 2
-    #
-    # PRIMEIRA EXECUÇÃO / ÍNDICE INEXISTENTE
-    # =====================================================
-
-    echo
-    echo "→ Preparando TIFFs para $state"
-
-
-    # =====================================================
-    # GERA TILES PELO BBOX
-    # =====================================================
+    # -----------------------------------------------------
+    # TILES CANDIDATOS
+    # -----------------------------------------------------
 
     mapfile -t TILES < <(
 
@@ -897,31 +1201,29 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
 
     echo
-    echo "→ Tiles candidatos pelo BBOX: ${#TILES[@]}"
+    echo "Tiles candidatos:"
+    echo "   ${#TILES[@]}"
 
 
-    # =====================================================
-    # FILTRA PELA GEOMETRIA DA UF
-    #
-    # Aqui continua sendo utilizado o shape IBGE através
-    # de tile_name_intersects_uf.py.
-    # =====================================================
-
-    echo
-    echo "→ Filtrando tiles que intersectam a UF"
-
+    # -----------------------------------------------------
+    # FILTRO ESPACIAL
+    # -----------------------------------------------------
 
     FILTERED_TILES=()
 
 
+    echo
+    echo "→ Filtrando tiles pela UF"
+
+
     for tile in "${TILES[@]}"; do
 
-
-        if [[ "$("$PYTHON" \
-            "${SCRIPT_DIR}/../tile_name_intersects_uf.py" \
-            "$state" \
-            "$tile")" == "1" ]]
-        then
+        if [[ "$(
+            "$PYTHON" \
+                "${SCRIPT_DIR}/../tile_name_intersects_uf.py" \
+                "$state" \
+                "$tile"
+        )" == "1" ]]; then
 
             FILTERED_TILES+=(
                 "$tile"
@@ -929,7 +1231,8 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
         else
 
-            echo "🗑️ Fora da UF: $tile"
+            echo "🗑️ Fora da UF:"
+            echo "   $tile"
 
         fi
 
@@ -942,317 +1245,318 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
 
     echo
-    echo "✔ Tiles após filtro espacial: ${#TILES[@]}"
+    echo "Tiles após filtro:"
+    echo "   ${#TILES[@]}"
 
 
-    # =====================================================
-    # VERIFICAR TIFFs NO CACHE GLOBAL
-    # =====================================================
-
-    MISSING_TILES=()
-
-
-    echo
-    echo "→ Procurando TIFFs no cache global:"
-    echo "  $EXTRACT_DIR"
-
-
-    for tile in "${TILES[@]}"; do
-
-
-        FOUND_TIF=$(find_global_tif "$tile")
-
-
-        if [[ -n "$FOUND_TIF" ]]; then
-
-            echo "♻️ Cache global: $(basename "$FOUND_TIF")"
-
-        else
-
-            MISSING_TILES+=(
-                "$tile"
-            )
-
-        fi
-
-    done
-
-
-    echo
-    echo "TIFFs já no cache global : $(( ${#TILES[@]} - ${#MISSING_TILES[@]} ))"
-    echo "TIFFs faltantes          : ${#MISSING_TILES[@]}"
-
-
-    # =====================================================
-    # DOWNLOAD / EXTRAÇÃO
-    # =====================================================
-
-    if [[ ${#MISSING_TILES[@]} -gt 0 ]]; then
-
+    if [[ ${#TILES[@]} -eq 0 ]]; then
 
         echo
-        echo "→ TIFFs faltantes: ${#MISSING_TILES[@]}"
+        echo "❌ Nenhum tile encontrado para:"
+        echo "   $state"
+
+        return 1
+
+    fi
 
 
-        # -------------------------------------------------
-        # ZIPS NECESSÁRIOS
-        # -------------------------------------------------
+    # -----------------------------------------------------
+    # ZIPs NECESSÁRIOS
+    # -----------------------------------------------------
 
-        mapfile -t ZIPS < <(
-
-            generate_required_zips \
-                "$LAT_MIN" \
-                "$LAT_MAX" \
-                "$LON_MIN" \
-                "$LON_MAX"
-
-        )
+    mapfile -t REQUIRED_ZIPS < <(
+        generate_required_zips_from_tiles \
+            "${TILES[@]}"
+    )
 
 
-        for zip in "${ZIPS[@]}"; do
+    echo
+    echo "ZIPs necessários:"
+    echo "   ${#REQUIRED_ZIPS[@]}"
 
+
+    # -----------------------------------------------------
+    # DOWNLOAD ZIPs
+    # -----------------------------------------------------
+
+    for zip in "${REQUIRED_ZIPS[@]}"; do
+
+        if ! download_zip "$zip"; then
 
             echo
-            echo "--------------------------------------------------"
-            echo "ZIP: $zip"
-            echo "--------------------------------------------------"
+            echo "❌ Falha ao obter ZIP:"
+            echo "   $zip"
 
-
-            if ! download_zip "$zip"; then
-
-                continue
-
-            fi
-
-
-            ZIP_PATH="${ZIP_CACHE_DIR}/${zip}"
-
-
-            # -------------------------------------------------
-            # EXTRAI SOMENTE O QUE AINDA NÃO ESTÁ NO CACHE
-            # -------------------------------------------------
-
-            for tile in "${MISSING_TILES[@]}"; do
-
-
-                FOUND_TIF=$(find_global_tif "$tile")
-
-
-                if [[ -n "$FOUND_TIF" ]]; then
-
-                    echo "⏭️ Já extraído: $(basename "$FOUND_TIF")"
-
-                    continue
-
-                fi
-
-
-                echo "→ Extraindo: $tile"
-
-
-                extract_tile \
-                    "$ZIP_PATH" \
-                    "$tile" \
-                    "$EXTRACT_DIR"
-
-
-                FOUND_TIF=$(find_global_tif "$tile")
-
-
-                if [[ -n "$FOUND_TIF" ]]; then
-
-                    echo "✔ Cache global: $(basename "$FOUND_TIF")"
-
-                else
-
-                    echo "⚠️ TIFF não encontrado após extração:"
-                    echo "   $tile"
-
-                fi
-
-            done
-
-        done
-
-    else
-
-        echo
-        echo "✔ Todos os TIFFs já existem no cache global"
-
-    fi
-
-
-    # =====================================================
-    # GARANTIR QUE TODOS OS TILES FORAM OBTIDOS
-    # =====================================================
-
-    echo
-    echo "→ Validando cache global"
-
-
-    FINAL_TIFS=()
-
-
-    for tile in "${TILES[@]}"; do
-
-
-        FOUND_TIF=$(find_global_tif "$tile")
-
-
-        if [[ -n "$FOUND_TIF" ]]; then
-
-            FINAL_TIFS+=(
-                "$FOUND_TIF"
-            )
-
-        else
-
-            echo "❌ TIFF não disponível:"
-            echo "   $tile"
+            return 1
 
         fi
 
     done
 
 
-    if [[ ${#FINAL_TIFS[@]} -ne ${#TILES[@]} ]]; then
+    # -----------------------------------------------------
+    # LIMPAR EVENTUAIS TIFFs
+    # -----------------------------------------------------
 
-        echo
-        echo "❌ Nem todos os TIFFs necessários foram obtidos."
-
-        echo "   Esperados : ${#TILES[@]}"
-        echo "   Disponíveis: ${#FINAL_TIFS[@]}"
-
-        exit 1
-
-    fi
+    cleanup_state_tifs "$state_dir"
 
 
-    # =====================================================
-    # LIMPAR DIRETÓRIO DA UF
-    #
-    # O diretório permanece.
-    #
-    # Seus TIFFs temporários são removidos.
-    # =====================================================
-
-    cleanup_state_tifs "$STATE_TIF_DIR"
-
-
-    # =====================================================
-    # COPIAR TIFFs DO CACHE GLOBAL PARA DIRETÓRIO DA UF
-    # =====================================================
+    # -----------------------------------------------------
+    # EXTRAIR TIFFs
+    # -----------------------------------------------------
 
     echo
-    echo "→ Preparando TIFFs para indexação"
+    echo "→ Extraindo TIFFs necessários"
 
 
-    for global_tif in "${FINAL_TIFS[@]}"; do
+    for tile in "${TILES[@]}"; do
 
-        cp \
-            "$global_tif" \
-            "$STATE_TIF_DIR/"
+        local zip
+        local tif_name
+
+
+        zip="$(fabdem_tile_to_zip "$tile")"
+
+        tif_name="$(tile_to_tif_name "$tile")"
+
+
+        if [[ -f "${state_dir}/${tif_name}" ]]; then
+
+            continue
+
+        fi
+
+
+        echo
+        echo "Tile:"
+        echo "   $tile"
+
+        echo "TIFF:"
+        echo "   $tif_name"
+
+        echo "ZIP:"
+        echo "   $zip"
+
+
+        if ! extract_tile_from_zip \
+            "${ZIP_CACHE_DIR}/${zip}" \
+            "$tile" \
+            "$state_dir"
+        then
+
+            echo
+            echo "❌ Falha ao extrair:"
+            echo "   $tif_name"
+
+            return 1
+
+        fi
 
     done
 
 
-    # =====================================================
-    # INDEX
-    # =====================================================
+    # -----------------------------------------------------
+    # VALIDAR TIFFs
+    # -----------------------------------------------------
+
+    echo
+    echo "→ Validando TIFFs necessários"
+
+
+    for tile in "${TILES[@]}"; do
+
+        local tif_name
+
+        tif_name="$(tile_to_tif_name "$tile")"
+
+
+        if [[ ! -f "${state_dir}/${tif_name}" ]]; then
+
+            echo
+            echo "❌ TIFF não encontrado:"
+            echo "   $tif_name"
+
+            return 1
+
+        fi
+
+    done
+
+
+    # -----------------------------------------------------
+    # GERAR INDEX
+    # -----------------------------------------------------
 
     echo
     echo "=================================================="
-    echo "Gerando index-geo.json"
+    echo "→ Gerando index-geo.json"
     echo "=================================================="
 
 
     "$PYTHON" \
         "$INDEXER_PY" \
-        --input-dir "$STATE_TIF_DIR" \
-        --output "$INDEX_FILE"
+        --input-dir "$state_dir" \
+        --output "$index_file"
 
 
-    # =====================================================
+    if [[ ! -f "$index_file" ]]; then
+
+        echo
+        echo "❌ index-geo.json não foi criado."
+
+        return 1
+
+    fi
+
+
+    # -----------------------------------------------------
     # UPLOAD TIFFs
-    # =====================================================
+    # -----------------------------------------------------
 
     echo
-    echo "→ Upload dos TIFFs"
+    echo "→ Publicando TIFFs no MinIO"
 
 
-    for global_tif in "${FINAL_TIFS[@]}"; do
-
-        BASENAME=$(basename "$global_tif")
-
-
-        if "$MC" stat \
-            "${DEST}/${BASENAME}" \
-            >/dev/null 2>&1
-        then
-
-            echo "⏭️ MinIO já possui: $BASENAME"
-
-        else
-
-            echo "→ Upload: $BASENAME"
+    upload_state_tifs \
+        "$state_dir" \
+        "$dest"
 
 
-            "$MC" cp \
-                "$global_tif" \
-                "${DEST}/"
-
-        fi
-
-    done
-
-
-    # =====================================================
+    # -----------------------------------------------------
     # UPLOAD INDEX
-    # =====================================================
+    # -----------------------------------------------------
 
     echo
-    echo "→ Upload index-geo.json"
+    echo "→ Publicando index-geo.json"
 
 
     "$MC" cp \
-        "$INDEX_FILE" \
-        "${DEST}/"
+        "$index_file" \
+        "${dest}/index-geo.json"
 
 
-    # =====================================================
-    # LIMPEZA DO DIRETÓRIO DA UF
-    #
-    # Mantém SOMENTE:
-    #
-    #   index-geo.json
-    #
-    # Os TIFFs continuam em:
-    #
-    #   /mnt/cache/dtm_fabdem/fabdem_extract/
-    # =====================================================
+    # -----------------------------------------------------
+    # LIMPEZA TIFFs
+    # -----------------------------------------------------
 
     echo
-    echo "→ Limpando TIFFs temporários do estado"
+    echo "→ Removendo TIFFs extraídos"
 
 
-    cleanup_state_tifs "$STATE_TIF_DIR"
+    cleanup_state_tifs "$state_dir"
 
-
-    # =====================================================
-    # RELATÓRIO
-    # =====================================================
 
     echo
-    echo "✔️ Estado concluído: $state"
+    echo "✔ UF concluída:"
+    echo "   $state"
 
-    echo "✔️ TIFFs preservados em:"
-    echo "   $EXTRACT_DIR"
+    echo
+    echo "✔ ZIPs preservados em:"
+    echo "   $ZIP_CACHE_DIR"
 
-    echo "✔️ Índice preservado em:"
-    echo "   $INDEX_FILE"
+    echo
+    echo "✔ Índice preservado em:"
+    echo "   $index_file"
 
-    echo "✔️ TIFFs + index enviados para:"
-    echo "   $DEST"
+
+    return 0
+
+}
+
+
+# =========================================================
+# LOOP DAS UFs
+# =========================================================
+
+for state in "${STATES_TO_PROCESS[@]}"; do
+
+
+    STATE_LOWER="$(
+        echo "$state" |
+        tr '[:upper:]' '[:lower:]'
+    )"
+
+
+    # -----------------------------------------------------
+    # DIRETÓRIO DA UF
+    # -----------------------------------------------------
+
+    STATE_DIR="${CACHE_BASE_DIR}/fabdem_${STATE_LOWER}"
+
+    mkdir -p "$STATE_DIR"
+
+
+    INDEX_FILE="${STATE_DIR}/index-geo.json"
+
+
+    # -----------------------------------------------------
+    # DESTINO MINIO
+    # -----------------------------------------------------
+
+    DEST="${MINIO_ALIAS}/${MINIO_BUCKET}/${MINIO_BASE}/fabdem-dtm-${STATE_LOWER}"
+
+
+    echo
+    echo "##################################################"
+    echo "Estado : $state"
+    echo "Cache  : $CACHE_BASE_DIR"
+    echo "UF dir : $STATE_DIR"
+    echo "MinIO  : $DEST"
+    echo "##################################################"
+
+
+    # =====================================================
+    # CASO 1 — INDEX EXISTENTE
+    # =====================================================
+
+    if [[ -f "$INDEX_FILE" ]]; then
+
+
+        echo
+        echo "✔ index-geo.json já existe:"
+        echo "   $INDEX_FILE"
+
+
+        if ! process_existing_state \
+            "$state" \
+            "$STATE_DIR" \
+            "$INDEX_FILE" \
+            "$DEST"
+        then
+
+            echo
+            echo "❌ Falha reutilizando:"
+            echo "   $state"
+
+            exit 1
+
+        fi
+
+
+    else
+
+
+        # =================================================
+        # CASO 2 — UF NOVA
+        # =================================================
+
+        if ! process_new_state \
+            "$state" \
+            "$STATE_DIR" \
+            "$INDEX_FILE" \
+            "$DEST"
+        then
+
+            echo
+            echo "❌ Falha processando:"
+            echo "   $state"
+
+            exit 1
+
+        fi
+
+    fi
+
 
 done
 
@@ -1262,25 +1566,34 @@ done
 # =========================================================
 
 echo
-
 echo "=================================================="
-echo "✔️ FABDEM DTM CARREGADO"
+echo "✔️ FABDEM DTM CONCLUÍDO"
 echo "=================================================="
 
-echo "✔️ ZIPs preservados em:"
+echo
+echo "Cache:"
+echo "   $CACHE_BASE_DIR"
+
+echo
+echo "ZIPs permanentes:"
 echo "   $ZIP_CACHE_DIR"
 
 echo
-
-echo "✔️ TIFFs centralizados em:"
-echo "   $EXTRACT_DIR"
+echo "Diretórios das UFs:"
+echo "   fabdem_<UF>/"
 
 echo
-
-echo "✔️ Diretórios das UFs mantêm somente:"
+echo "Mantido em cada UF:"
 echo "   index-geo.json"
 
 echo
+echo "TIFFs extraídos:"
+echo "   temporários"
 
-echo "✔️ Cache preparado para reutilização futura"
+echo
+echo "TIFFs após publicação:"
+echo "   removidos"
+
+echo
+echo "✔️ Somente ZIPs e índices permanecem no cache."
 echo "=================================================="

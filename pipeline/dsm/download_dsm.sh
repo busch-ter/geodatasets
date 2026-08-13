@@ -4,29 +4,28 @@
 # Cache central permanente dos TIFFs Copernicus:
 #
 #   /mnt/cache/dsm_copernicus/
-#       S08_W035.tif
-#       S08_W036.tif
-#       S09_W035.tif
+#       tifs/
+#           Copernicus_DSM_....tif
+#           ...
+#
+# Índices por UF:
+#
+#   /mnt/cache/dsm_copernicus/
+#       copernicus_pr/
+#           index-geo.json
+#
+#       copernicus_sp/
+#           index-geo.json
+#
 #       ...
 #
-# Workspace temporário por UF:
+# Os TIFFs ficam SOMENTE em:
 #
-#   /mnt/cache/dsm_copernicus/copernicus_pr/
-#       index-geo.json
+#   dsm_copernicus/tifs/
 #
-# Durante a montagem/upload:
+# Os diretórios copernicus_<UF> possuem SOMENTE:
 #
-#   /mnt/cache/dsm_copernicus/copernicus_pr/
-#       S25_W048.tif
-#       S25_W049.tif
-#       index-geo.json
-#
-# Após o upload:
-#
-#   /mnt/cache/dsm_copernicus/copernicus_pr/
-#       index-geo.json
-#
-# Os TIFFs permanecem SOMENTE no cache central.
+#   index-geo.json
 #
 # =========================================================
 
@@ -90,22 +89,17 @@ fi
 # CACHE CENTRAL
 # =========================================================
 #
-# SOMENTE os TIFFs ficam permanentemente aqui.
+# Todos os TIFFs ficam exclusivamente em:
 #
-# Exemplo:
+#   dsm_copernicus/tifs/
 #
-# /mnt/cache/dsm_copernicus/
-#   S25_W048.tif
-#   S25_W049.tif
-#   S26_W048.tif
-#
-# Os diretórios copernicus_<UF> NÃO são utilizados
-# como cache permanente dos TIFFs.
 # =========================================================
 
 DSM_CACHE_DIR="${TMP_BASE_DIR}/dsm_copernicus"
 
-mkdir -p "$DSM_CACHE_DIR"
+DSM_TIFS_DIR="${DSM_CACHE_DIR}/tifs"
+
+mkdir -p "$DSM_TIFS_DIR"
 
 
 # =========================================================
@@ -210,72 +204,21 @@ validate_tif() {
 
 
 # =========================================================
-# FUNÇÃO — COPIAR TIFF DO CACHE CENTRAL PARA UF
-# =========================================================
-
-copy_from_central_cache() {
-
-  local tif_name="$1"
-  local state_dir="$2"
-
-
-  local central_path
-  local state_path
-
-
-  central_path="${DSM_CACHE_DIR}/${tif_name}"
-
-  state_path="${state_dir}/${tif_name}"
-
-
-  if [[ ! -f "$central_path" ]]; then
-
-    return 1
-
-  fi
-
-
-  echo "♻️ Cache central:"
-  echo "   ${tif_name}"
-
-
-  cp \
-    "$central_path" \
-    "$state_path"
-
-
-  if [[ ! -f "$state_path" ]]; then
-
-    echo "❌ Falha ao copiar:"
-    echo "   $central_path"
-    echo "   → $state_path"
-
-    return 1
-
-  fi
-
-
-  return 0
-
-}
-
-
-# =========================================================
 # FUNÇÃO — DOWNLOAD PARA CACHE CENTRAL
 # =========================================================
 
 download_to_central_cache() {
 
   local tile="$1"
-  local tif_name="${tile}.tif"
 
+  local tif_name="${tile}.tif"
 
   local central_path
   local url
   local tmp_download
 
 
-  central_path="${DSM_CACHE_DIR}/${tif_name}"
+  central_path="${DSM_TIFS_DIR}/${tif_name}"
 
   url="${BASE_URL}/${tile}/${tif_name}"
 
@@ -312,6 +255,7 @@ download_to_central_cache() {
   # DOWNLOAD
   # -------------------------------------------------------
 
+  echo
   echo "→ Download:"
   echo "   $tif_name"
 
@@ -378,16 +322,6 @@ download_to_central_cache() {
 # =========================================================
 # FUNÇÃO — OBTER TIFFs DO INDEX-GEO.JSON
 # =========================================================
-#
-# O index-geo.json pode possuir diferentes níveis de
-# estrutura dependendo da versão do indexador.
-#
-# Procuramos recursivamente todas as strings terminadas
-# em .tif e retornamos somente o basename.
-#
-# Isso permite reconstruir o workspace da UF apenas
-# a partir do índice já existente.
-# =========================================================
 
 get_tifs_from_index() {
 
@@ -433,9 +367,7 @@ def walk(value):
 
     elif isinstance(value, str):
 
-        value_lower = value.lower()
-
-        if value_lower.endswith(".tif"):
+        if value.lower().endswith(".tif"):
 
             found.add(
                 os.path.basename(value)
@@ -455,140 +387,113 @@ PY
 
 
 # =========================================================
-# FUNÇÃO — LIMPAR TIFFs DO WORKSPACE DA UF
+# FUNÇÃO — GARANTIR TIFF DO INDEX NO CACHE CENTRAL
 # =========================================================
 
-clean_state_tifs() {
+ensure_index_tif() {
 
-  local state_dir="$1"
+  local tif_name="$1"
+
+  local central_path
+  local tile
 
 
-  find \
-    "$state_dir" \
-    -maxdepth 1 \
-    -type f \
-    -name "*.tif" \
-    -delete
+  central_path="${DSM_TIFS_DIR}/${tif_name}"
+
+
+  # -------------------------------------------------------
+  # TIFF já existe
+  # -------------------------------------------------------
+
+  if [[ -f "$central_path" ]]; then
+
+    if validate_tif \
+      "$central_path" \
+      "$tif_name"; then
+
+      echo "♻️ TIFF disponível:"
+      echo "   $tif_name"
+
+      return 0
+
+    fi
+
+
+    echo "⚠️ TIFF inválido:"
+    echo "   $central_path"
+
+    rm -f "$central_path"
+
+  fi
+
+
+  # -------------------------------------------------------
+  # Recuperar pelo nome do TIFF
+  # -------------------------------------------------------
+
+  tile="${tif_name%.tif}"
+
+
+  echo "⚠️ TIFF ausente no cache central:"
+  echo "   $tif_name"
+
+
+  if download_to_central_cache "$tile"; then
+
+    return 0
+
+  fi
+
+
+  echo "❌ Não foi possível recuperar:"
+  echo "   $tif_name"
+
+  return 1
 
 }
 
 
 # =========================================================
-# FUNÇÃO — MONTAR UF A PARTIR DO INDEX EXISTENTE
-# =========================================================
-#
-# Usada quando:
-#
-#   copernicus_<UF>/index-geo.json
-#
-# já existe.
-#
-# Nesse caso NÃO recalculamos a UF.
-# NÃO baixamos os TIFFs novamente.
-# NÃO geramos outro index.
-#
-# Apenas reconstruímos temporariamente:
-#
-#   copernicus_<UF>/
-#       TIFFs
-#       index-geo.json
-#
-# a partir do cache central.
+# FUNÇÃO — UPLOAD DE TIFF
 # =========================================================
 
-restore_state_from_index() {
+upload_tif() {
 
-  local state="$1"
-  local state_dir="$2"
-  local index_file="$3"
+  local tif_name="$1"
+  local dest="$2"
 
-
-  echo
-  echo "→ UF já possui index-geo.json"
-  echo
-  echo "   $index_file"
-  echo
+  local tif_path="${DSM_TIFS_DIR}/${tif_name}"
 
 
-  mapfile -t INDEX_TIFS < <(
-    get_tifs_from_index "$index_file"
-  )
+  if [[ ! -f "$tif_path" ]]; then
 
-
-  if [[ "${#INDEX_TIFS[@]}" -eq 0 ]]; then
-
-    echo "⚠️ Nenhum TIFF encontrado no index-geo.json"
+    echo "❌ TIFF não encontrado:"
+    echo "   $tif_path"
 
     return 1
 
   fi
 
 
-  echo "→ TIFFs referenciados pelo índice:"
-  echo "   ${#INDEX_TIFS[@]}"
+  if "$MC" stat \
+    "${dest}/${tif_name}" \
+    >/dev/null 2>&1; then
 
+    echo "⏭️ MinIO já possui:"
+    echo "   $tif_name"
 
-  local missing=0
-
-
-  for tif_name in "${INDEX_TIFS[@]}"; do
-
-
-    if [[ -f "${DSM_CACHE_DIR}/${tif_name}" ]]; then
-
-      echo "  ♻️ ${tif_name}"
-
-      cp \
-        "${DSM_CACHE_DIR}/${tif_name}" \
-        "${state_dir}/${tif_name}"
-
-
-    else
-
-      echo
-      echo "⚠️ TIFF ausente no cache central:"
-      echo "   ${tif_name}"
-
-
-      # ---------------------------------------------------
-      # Recuperar nome do tile
-      # ---------------------------------------------------
-
-      local tile="${tif_name%.tif}"
-
-
-      if download_to_central_cache "$tile"; then
-
-        cp \
-          "${DSM_CACHE_DIR}/${tif_name}" \
-          "${state_dir}/${tif_name}"
-
-      else
-
-        echo "❌ Não foi possível recuperar:"
-        echo "   ${tif_name}"
-
-        missing=$((missing + 1))
-
-      fi
-
-    fi
-
-  done
-
-
-  if (( missing > 0 )); then
-
-    echo
-    echo "❌ Existem TIFFs ausentes:"
-    echo "   $missing"
-
-    return 1
+    return 0
 
   fi
 
 
-  return 0
+  echo "→ Upload:"
+  echo "   $tif_name"
+
+
+  "$MC" cp \
+    "$tif_path" \
+    "${dest}/"
 
 }
 
@@ -604,27 +509,15 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
 
   # =======================================================
-  # DIRETÓRIOS
+  # DIRETÓRIO DO ESTADO
   # =======================================================
 
-  TMP_STATE_DIR="${DSM_CACHE_DIR}/copernicus_${STATE_LOWER}"
+  STATE_DIR="${DSM_CACHE_DIR}/copernicus_${STATE_LOWER}"
 
-  INDEX_FILE="${TMP_STATE_DIR}/index-geo.json"
-
-
-  mkdir -p "$TMP_STATE_DIR"
+  INDEX_FILE="${STATE_DIR}/index-geo.json"
 
 
-  # -------------------------------------------------------
-  # IMPORTANTE:
-  #
-  # O workspace não deve conservar TIFFs de uma execução
-  # anterior.
-  #
-  # O cache permanente está na raiz.
-  # -------------------------------------------------------
-
-  clean_state_tifs "$TMP_STATE_DIR"
+  mkdir -p "$STATE_DIR"
 
 
   # =======================================================
@@ -637,23 +530,15 @@ for state in "${STATES_TO_PROCESS[@]}"; do
   echo
   echo "=================================================="
   echo "Estado       : $state"
-  echo "Cache central: $DSM_CACHE_DIR"
-  echo "Workspace    : $TMP_STATE_DIR"
+  echo "Cache central: $DSM_TIFS_DIR"
+  echo "Índice UF    : $INDEX_FILE"
   echo "Destino      : $DEST"
   echo "=================================================="
   echo
 
 
   # =======================================================
-  # CASO 1 — UF JÁ POSSUI INDEX
-  # =======================================================
-  #
-  # Não precisamos recalcular BBOX.
-  # Não precisamos determinar novamente os tiles.
-  # Não precisamos gerar novamente index-geo.json.
-  #
-  # Apenas reconstruímos temporariamente os TIFFs
-  # a partir do cache central.
+  # CASO 1 — INDEX JÁ EXISTE
   # =======================================================
 
   if [[ -f "$INDEX_FILE" ]]; then
@@ -663,20 +548,54 @@ for state in "${STATES_TO_PROCESS[@]}"; do
     echo "♻️ REUTILIZAÇÃO DA UF"
     echo "=================================================="
 
+
     echo
     echo "Index existente:"
     echo "  $INDEX_FILE"
     echo
 
 
-    if ! restore_state_from_index \
-      "$state" \
-      "$TMP_STATE_DIR" \
-      "$INDEX_FILE"; then
+    mapfile -t INDEX_TIFS < <(
+      get_tifs_from_index "$INDEX_FILE"
+    )
+
+
+    if [[ "${#INDEX_TIFS[@]}" -eq 0 ]]; then
+
+      echo "❌ Nenhum TIFF encontrado no índice."
+
+      exit 1
+
+    fi
+
+
+    echo "→ TIFFs referenciados pelo índice:"
+    echo "   ${#INDEX_TIFS[@]}"
+
+
+    # -----------------------------------------------------
+    # GARANTIR TIFFs
+    # -----------------------------------------------------
+
+    missing=0
+
+
+    for tif_name in "${INDEX_TIFS[@]}"; do
+
+      if ! ensure_index_tif "$tif_name"; then
+
+        missing=$((missing + 1))
+
+      fi
+
+    done
+
+
+    if (( missing > 0 )); then
 
       echo
-      echo "❌ Falha ao reconstruir:"
-      echo "   $TMP_STATE_DIR"
+      echo "❌ TIFFs não recuperados:"
+      echo "   $missing"
 
       exit 1
 
@@ -684,48 +603,24 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
 
     # -----------------------------------------------------
-    # Upload dos TIFFs
+    # UPLOAD DOS TIFFs DIRETAMENTE DO CACHE CENTRAL
     # -----------------------------------------------------
 
     echo
-    echo "→ Upload dos TIFFs para MinIO..."
+    echo "→ Upload dos TIFFs..."
 
 
-    for tif_path in \
-      "$TMP_STATE_DIR"/*.tif; do
+    for tif_name in "${INDEX_TIFS[@]}"; do
 
-
-      if [[ ! -f "$tif_path" ]]; then
-
-        continue
-
-      fi
-
-
-      tif_name=$(basename "$tif_path")
-
-
-      if "$MC" stat \
-        "${DEST}/${tif_name}" \
-        >/dev/null 2>&1; then
-
-        echo "⏭️ MinIO já possui: $tif_name"
-
-      else
-
-        echo "→ Upload: $tif_name"
-
-        "$MC" cp \
-          "$tif_path" \
-          "${DEST}/"
-
-      fi
+      upload_tif \
+        "$tif_name" \
+        "$DEST"
 
     done
 
 
     # -----------------------------------------------------
-    # Upload do índice
+    # UPLOAD DO INDEX
     # -----------------------------------------------------
 
     echo
@@ -737,21 +632,12 @@ for state in "${STATES_TO_PROCESS[@]}"; do
       "${DEST}/index-geo.json"
 
 
-    # -----------------------------------------------------
-    # Limpar workspace
-    # -----------------------------------------------------
-
     echo
-    echo "→ Limpando TIFFs temporários da UF..."
-
-
-    clean_state_tifs \
-      "$TMP_STATE_DIR"
-
-
-    echo
-    echo "✅ UF reutilizada sem novos downloads:"
+    echo "✅ UF reutilizada:"
     echo "   $state"
+
+    echo "   Nenhum TIFF foi copiado para:"
+    echo "   $STATE_DIR"
 
     echo
 
@@ -762,14 +648,7 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
 
   # =======================================================
-  # CASO 2 — UF AINDA NÃO POSSUI INDEX
-  # =======================================================
-  #
-  # Primeira execução da UF.
-  #
-  # Aqui calculamos o BBOX, determinamos os tiles,
-  # verificamos interseção real com a UF e montamos
-  # o workspace.
+  # CASO 2 — UF NOVA
   # =======================================================
 
   echo "→ UF ainda não possui index-geo.json"
@@ -809,19 +688,20 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
 
   # =======================================================
-  # PROCESSAR TILES
+  # LISTA DE TILES DA UF
   # =======================================================
+
+  STATE_TIFS=()
+
 
   while read -r tile; do
 
 
     TIF_NAME="${tile}.tif"
 
-    STATE_TIF_PATH="${TMP_STATE_DIR}/${TIF_NAME}"
-
 
     # =====================================================
-    # INTERSEÇÃO COM A UF
+    # INTERSEÇÃO
     # =====================================================
 
     INTERSECTS=$(
@@ -848,93 +728,31 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
 
     # =====================================================
-    # CACHE CENTRAL
+    # GARANTIR NO CACHE CENTRAL
     # =====================================================
 
-    if [[ -f "${DSM_CACHE_DIR}/${TIF_NAME}" ]]; then
+    if ! download_to_central_cache "$tile"; then
 
-
-      echo "♻️ Encontrado no cache central:"
-      echo "   ${TIF_NAME}"
-
-
-      if ! validate_tif \
-        "${DSM_CACHE_DIR}/${TIF_NAME}" \
-        "${TIF_NAME}"; then
-
-        echo "⚠️ Removendo TIFF inválido do cache:"
-
-        rm -f \
-          "${DSM_CACHE_DIR}/${TIF_NAME}"
-
-
-        if ! download_to_central_cache \
-          "$tile"; then
-
-          echo "❌ Não foi possível obter:"
-          echo "   $TIF_NAME"
-
-          continue
-
-        fi
-
-      fi
-
-
-    else
-
-
-      echo "⚠️ Não encontrado no cache central"
-
-
-      if ! download_to_central_cache \
-        "$tile"; then
-
-        echo "⚠️ Tile não disponível:"
-        echo "   $tile"
-
-        continue
-
-      fi
-
-    fi
-
-
-    # =====================================================
-    # COPIAR CACHE CENTRAL → WORKSPACE DA UF
-    # =====================================================
-
-    if ! copy_from_central_cache \
-      "$TIF_NAME" \
-      "$TMP_STATE_DIR"; then
-
-      echo "❌ Não foi possível montar:"
-      echo "   $TIF_NAME"
+      echo "⚠️ Tile não disponível:"
+      echo "   $tile"
 
       continue
 
     fi
 
 
+    STATE_TIFS+=(
+      "$TIF_NAME"
+    )
+
+
     # =====================================================
-    # UPLOAD TIFF
+    # UPLOAD DIRETO DO CACHE CENTRAL
     # =====================================================
 
-    if "$MC" stat \
-      "${DEST}/${TIF_NAME}" \
-      >/dev/null 2>&1; then
-
-      echo "⏭️ MinIO já possui: $TIF_NAME"
-
-    else
-
-      echo "→ Upload: $TIF_NAME"
-
-      "$MC" cp \
-        "$STATE_TIF_PATH" \
-        "${DEST}/"
-
-    fi
+    upload_tif \
+      "$TIF_NAME" \
+      "$DEST"
 
 
   done < <(
@@ -949,6 +767,36 @@ for state in "${STATES_TO_PROCESS[@]}"; do
   # =======================================================
   # GERAR INDEX
   # =======================================================
+  #
+  # IMPORTANTE:
+  #
+  # O indexador precisa receber um diretório contendo
+  # os TIFFs que pertencem à UF.
+  #
+  # Como não queremos mais copiá-los para STATE_DIR,
+  # criamos um diretório temporário.
+  #
+  # Esse diretório é removido imediatamente após a
+  # geração do índice.
+  #
+  # =======================================================
+
+  INDEX_TMP_DIR="${DSM_CACHE_DIR}/.index_${STATE_LOWER}"
+
+
+  rm -rf "$INDEX_TMP_DIR"
+
+  mkdir -p "$INDEX_TMP_DIR"
+
+
+  for tif_name in "${STATE_TIFS[@]}"; do
+
+    ln \
+      "${DSM_TIFS_DIR}/${tif_name}" \
+      "${INDEX_TMP_DIR}/${tif_name}"
+
+  done
+
 
   echo
   echo "→ Gerando index-geo.json"
@@ -956,8 +804,15 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
   "$PYTHON" \
     "$INDEXER_PY" \
-    --input-dir "$TMP_STATE_DIR" \
+    --input-dir "$INDEX_TMP_DIR" \
     --output "$INDEX_FILE"
+
+
+  # -------------------------------------------------------
+  # LIMPAR DIRETÓRIO TEMPORÁRIO
+  # -------------------------------------------------------
+
+  rm -rf "$INDEX_TMP_DIR"
 
 
   if [[ ! -f "$INDEX_FILE" ]]; then
@@ -983,23 +838,6 @@ for state in "${STATES_TO_PROCESS[@]}"; do
 
 
   # =======================================================
-  # LIMPAR TIFFs DO WORKSPACE
-  # =======================================================
-  #
-  # Os TIFFs NÃO são removidos do cache central.
-  #
-  # Somente os TIFFs do workspace da UF são apagados.
-  # =======================================================
-
-  echo
-  echo "→ Limpando TIFFs do workspace da UF..."
-
-
-  clean_state_tifs \
-    "$TMP_STATE_DIR"
-
-
-  # =======================================================
   # CONFERÊNCIA
   # =======================================================
 
@@ -1008,30 +846,36 @@ for state in "${STATES_TO_PROCESS[@]}"; do
   echo "UF CONCLUÍDA"
   echo "=================================================="
 
+
   echo
   echo "UF:"
   echo "  $state"
 
+
   echo
   echo "Cache central:"
-  echo "  $DSM_CACHE_DIR"
+  echo "  $DSM_TIFS_DIR"
+
 
   echo
-  echo "Workspace:"
-  echo "  $TMP_STATE_DIR"
+  echo "Índice:"
+  echo "  $INDEX_FILE"
+
 
   echo
-  echo "Mantido:"
-  echo "  index-geo.json"
+  echo "TIFFs pertencentes à UF:"
+  echo "  ${#STATE_TIFS[@]}"
+
 
   echo
-  echo "TIFFs no workspace:"
+  echo "TIFFs físicos no cache central:"
   find \
-    "$TMP_STATE_DIR" \
+    "$DSM_TIFS_DIR" \
     -maxdepth 1 \
     -type f \
     -name "*.tif" \
     | wc -l
+
 
   echo
   echo "=================================================="
@@ -1049,23 +893,33 @@ echo "=================================================="
 echo "✔️ COPERNICUS DSM CONCLUÍDO"
 echo "=================================================="
 
+
 echo
 echo "Cache central:"
-echo "  $DSM_CACHE_DIR"
+echo "  $DSM_TIFS_DIR"
+
 
 echo
-echo "Os TIFFs permanecem centralizados no cache."
+echo "Índices por UF:"
+echo "  $DSM_CACHE_DIR/copernicus_<uf>/index-geo.json"
+
 
 echo
-echo "Cada copernicus_<UF> mantém somente:"
-echo "  index-geo.json"
+echo "Os TIFFs permanecem exclusivamente em:"
+echo "  $DSM_TIFS_DIR"
+
 
 echo
-echo "As UFs já processadas podem ser reconstruídas"
-echo "a partir do cache central sem novo download."
+echo "UFs já processadas podem ser reutilizadas"
+echo "sem recalcular BBOX ou index-geo.json."
+
 
 echo
 echo "✔️ DSM carregado"
-echo "✔️ index-geo.json enviado"
-echo "✔️ Cache central preservado"
+echo "✔️ TIFFs centralizados"
+echo "✔️ Índices preservados"
+echo "✔️ Upload concluído"
+
+
+echo
 echo "=================================================="
