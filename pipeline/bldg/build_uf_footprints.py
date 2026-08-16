@@ -138,15 +138,88 @@ os.makedirs(
 
 
 # ======================================================
-# FUNÇÃO — IDENTIFICAR TILE DE 1° x 1°
+# FUNÇÃO — IDENTIFICAR TILE
+# ======================================================
+#
+# Convenção:
+#
+#   latitude >= 0 → N
+#   latitude <  0 → S
+#
+# Exemplos:
+#
+#   +0.5 → N00
+#   +1.5 → N01
+#   +2.5 → N02
+#
+#   -0.5 → S00
+#   -1.5 → S01
+#   -2.5 → S02
+#
+# Longitude:
+#
+#   -47.5 → W47
+#   -48.5 → W48
+#
 # ======================================================
 
 def coordinate_to_tile(latitude, longitude):
 
-    s_id = int(abs(latitude // 1))
-    w_id = int(abs(longitude // 1))
+    lat_floor = int(
+        latitude // 1
+    )
 
-    return s_id, w_id
+    lon_floor = int(
+        longitude // 1
+    )
+
+    # --------------------------------------------------
+    # LATITUDE
+    # --------------------------------------------------
+
+    if lat_floor >= 0:
+
+        hemisphere = "N"
+
+        lat_id = lat_floor
+
+    else:
+
+        hemisphere = "S"
+
+        lat_id = abs(lat_floor)
+
+
+    # --------------------------------------------------
+    # LONGITUDE
+    # --------------------------------------------------
+
+    lon_id = abs(
+        lon_floor
+    )
+
+
+    return (
+        hemisphere,
+        lat_id,
+        lon_id
+    )
+
+
+# ======================================================
+# FUNÇÃO — NOME DO TILE
+# ======================================================
+
+def tile_name(
+    hemisphere,
+    lat_id,
+    lon_id
+):
+
+    return (
+        f"{hemisphere}"
+        f"{lat_id}_W{lon_id}"
+    )
 
 
 # ======================================================
@@ -157,37 +230,120 @@ def generate_bbox_tiles():
 
     tiles = []
 
-    lat_start = int(lat_min // 1)
-    lat_end = int(lat_max // 1)
+    lat_start = int(
+        lat_min // 1
+    )
 
-    lon_start = int(lon_min // 1)
-    lon_end = int(lon_max // 1)
+    lat_end = int(
+        lat_max // 1
+    )
 
-    for lat in range(lat_start, lat_end + 1):
+    lon_start = int(
+        lon_min // 1
+    )
 
-        for lon in range(lon_start, lon_end + 1):
+    lon_end = int(
+        lon_max // 1
+    )
+
+
+    for lat in range(
+        lat_start,
+        lat_end + 1
+    ):
+
+        for lon in range(
+            lon_start,
+            lon_end + 1
+        ):
+
+            # ------------------------------------------
+            # HEMISFÉRIO
+            # ------------------------------------------
+
+            if lat >= 0:
+
+                hemisphere = "N"
+
+                lat_id = lat
+
+            else:
+
+                hemisphere = "S"
+
+                lat_id = abs(lat)
+
+
+            # ------------------------------------------
+            # LONGITUDE
+            # ------------------------------------------
+
+            lon_id = abs(lon)
+
 
             tile = (
-                abs(lat),
-                abs(lon)
+                hemisphere,
+                lat_id,
+                lon_id
             )
 
-            tiles.append(tile)
 
-    return sorted(set(tiles))
+            tiles.append(
+                tile
+            )
+
+
+    return sorted(
+        set(tiles),
+        key=lambda x: (
+            x[0],
+            x[1],
+            x[2]
+        )
+    )
 
 
 # ======================================================
 # FUNÇÃO — GEOMETRIA DO TILE
 # ======================================================
 
-def tile_geometry(s_id, w_id):
+def tile_geometry(
+    hemisphere,
+    lat_id,
+    w_id
+):
+
+    # --------------------------------------------------
+    # LONGITUDE
+    # --------------------------------------------------
 
     xmin = -w_id
-    xmax = xmin + 1
 
-    ymin = -s_id
-    ymax = ymin + 1
+    xmax = (
+        xmin + 1
+    )
+
+
+    # --------------------------------------------------
+    # LATITUDE
+    # --------------------------------------------------
+
+    if hemisphere == "N":
+
+        ymin = lat_id
+
+        ymax = (
+            ymin + 1
+        )
+
+    else:
+
+        ymax = -lat_id
+
+        ymin = (
+            ymax - 1
+        )
+
 
     return box(
         xmin,
@@ -204,7 +360,11 @@ def tile_geometry(s_id, w_id):
 print()
 
 print("=" * 60)
-print("BUILD OPEN BUILDINGS — UF")
+
+print(
+    "BUILD OPEN BUILDINGS — UF"
+)
+
 print("=" * 60)
 
 print(
@@ -230,6 +390,10 @@ print(
     "Filtro   : BBOX + geometria administrativa"
 )
 
+print(
+    "Tiles    : hemisfério N/S + longitude W"
+)
+
 print("=" * 60)
 
 print()
@@ -239,7 +403,9 @@ print()
 # TILES CANDIDATOS PELO BBOX
 # ======================================================
 
-bbox_tiles = generate_bbox_tiles()
+bbox_tiles = (
+    generate_bbox_tiles()
+)
 
 print(
     f"Tiles candidatos pelo BBOX: "
@@ -258,23 +424,39 @@ tiles_intersecting_uf = []
 tiles_outside_uf = []
 
 
-for s_id, w_id in bbox_tiles:
+for (
+    hemisphere,
+    lat_id,
+    w_id
+) in bbox_tiles:
 
     geom = tile_geometry(
-        s_id,
+        hemisphere,
+        lat_id,
         w_id
     )
 
-    if UF_GEOMETRY.intersects(geom):
+
+    if UF_GEOMETRY.intersects(
+        geom
+    ):
 
         tiles_intersecting_uf.append(
-            (s_id, w_id)
+            (
+                hemisphere,
+                lat_id,
+                w_id
+            )
         )
 
     else:
 
         tiles_outside_uf.append(
-            (s_id, w_id)
+            (
+                hemisphere,
+                lat_id,
+                w_id
+            )
         )
 
 
@@ -283,27 +465,49 @@ for s_id, w_id in bbox_tiles:
 # ======================================================
 
 print("=" * 60)
-print("TILES QUE INTERSECTAM A UF")
+
+print(
+    "TILES QUE INTERSECTAM A UF"
+)
+
 print("=" * 60)
 
-for s_id, w_id in tiles_intersecting_uf:
+
+for (
+    hemisphere,
+    lat_id,
+    w_id
+) in tiles_intersecting_uf:
 
     print(
-        f"  ✔️ S{s_id:02d}_W{w_id:02d}"
+        f"  ✔️ "
+        f"{tile_name(hemisphere, lat_id, w_id)}"
     )
+
 
 print()
 
-
-print("=" * 60)
-print("TILES DESCARTADOS — NÃO INTERSECTAM A UF")
 print("=" * 60)
 
-for s_id, w_id in tiles_outside_uf:
+print(
+    "TILES DESCARTADOS — "
+    "NÃO INTERSECTAM A UF"
+)
+
+print("=" * 60)
+
+
+for (
+    hemisphere,
+    lat_id,
+    w_id
+) in tiles_outside_uf:
 
     print(
-        f"  🗑️ S{s_id:02d}_W{w_id:02d}"
+        f"  🗑️ "
+        f"{tile_name(hemisphere, lat_id, w_id)}"
     )
+
 
 print()
 
@@ -316,9 +520,14 @@ print(
     "[1/5] Carregando shards relevantes..."
 )
 
-with open(UF_INDEX) as f:
 
-    uf_shards = json.load(f)
+with open(
+    UF_INDEX
+) as f:
+
+    uf_shards = json.load(
+        f
+    )
 
 
 tokens = uf_shards.get(
@@ -347,9 +556,14 @@ for token in tokens:
         f"{token}_buildings.csv.gz"
     )
 
-    if os.path.exists(path):
 
-        shard_files.append(path)
+    if os.path.exists(
+        path
+    ):
+
+        shard_files.append(
+            path
+        )
 
     else:
 
@@ -409,11 +623,13 @@ except Exception as e:
     sys.exit(1)
 
 
-uf_wkt = UF_GEOMETRY.wkt
+uf_wkt = (
+    UF_GEOMETRY.wkt
+)
 
 
 # ======================================================
-# VERIFICAR SE JÁ EXISTEM PARQUETS
+# VERIFICAR PARQUETS EXISTENTES
 # ======================================================
 
 existing_parquets = sorted(
@@ -424,16 +640,24 @@ existing_parquets = sorted(
 
 
 reuse_mode = (
-    os.path.exists(metadata_2023)
-    and len(existing_parquets) > 0
+    os.path.exists(
+        metadata_2023
+    )
+    and
+    len(existing_parquets) > 0
 )
 
 
 if reuse_mode:
 
     print()
+
     print("=" * 60)
-    print("♻️ MODO REAPROVEITAMENTO")
+
+    print(
+        "♻️ MODO REAPROVEITAMENTO"
+    )
+
     print("=" * 60)
 
     print(
@@ -445,7 +669,8 @@ if reuse_mode:
     )
 
     print(
-        f"  → {len(existing_parquets)} Parquets existentes"
+        f"  → {len(existing_parquets)} "
+        f"Parquets existentes"
     )
 
     print()
@@ -471,6 +696,7 @@ if reuse_mode:
     )
 
     print("=" * 60)
+
     print()
 
 
@@ -498,6 +724,7 @@ if reuse_mode:
     print(
         "  → Carregando footprints existentes..."
     )
+
 
     con.execute(
         """
@@ -634,6 +861,7 @@ if reuse_mode:
         f"  → Mantidos: "
         f"{kept_count:,}"
     )
+
 
     print(
         f"  → Fora da nova UF: "
@@ -852,17 +1080,38 @@ print(
 )
 
 
-tiles = con.execute(
+# ------------------------------------------------------
+# IMPORTANTE:
+#
+# NÃO usar ABS(FLOOR(latitude)).
+#
+# Precisamos preservar o hemisfério.
+# ------------------------------------------------------
+
+tile_rows = con.execute(
     """
     SELECT DISTINCT
 
-        CAST(
-            ABS(FLOOR(latitude))
-            AS INTEGER
-        ) AS s_id,
+        CASE
+
+            WHEN latitude >= 0
+            THEN 'N'
+
+            ELSE 'S'
+
+        END AS hemisphere,
 
         CAST(
-            ABS(FLOOR(longitude))
+            ABS(
+                FLOOR(latitude)
+            )
+            AS INTEGER
+        ) AS lat_id,
+
+        CAST(
+            ABS(
+                FLOOR(longitude)
+            )
             AS INTEGER
         ) AS w_id
 
@@ -872,7 +1121,12 @@ tiles = con.execute(
 
 
 tiles = sorted(
-    set(tiles)
+    set(tile_rows),
+    key=lambda x: (
+        x[0],
+        x[1],
+        x[2]
+    )
 )
 
 
@@ -886,13 +1140,16 @@ tiles_intersecting_set = set(
     tiles_intersecting_uf
 )
 
+
 tiles_with_data_set = set(
     tiles
 )
 
+
 tiles_intersecting_without_data = (
     tiles_intersecting_set
-    - tiles_with_data_set
+    -
+    tiles_with_data_set
 )
 
 
@@ -903,31 +1160,49 @@ tiles_intersecting_without_data = (
 print()
 
 print("=" * 60)
-print("TILES COM FOOTPRINTS NA UF")
+
+print(
+    "TILES COM FOOTPRINTS NA UF"
+)
+
 print("=" * 60)
 
-for s_id, w_id in tiles:
+
+for (
+    hemisphere,
+    lat_id,
+    w_id
+) in tiles:
 
     print(
-        f"  ✔️ S{s_id:02d}_W{w_id:02d}"
+        f"  ✔️ "
+        f"{tile_name(hemisphere, lat_id, w_id)}"
     )
 
 
 print()
 
 print("=" * 60)
+
 print(
     "TILES QUE INTERSECTAM A UF, "
     "MAS NÃO POSSUEM FOOTPRINTS"
 )
+
 print("=" * 60)
 
-for s_id, w_id in sorted(
+
+for (
+    hemisphere,
+    lat_id,
+    w_id
+) in sorted(
     tiles_intersecting_without_data
 ):
 
     print(
-        f"  ⚪ S{s_id:02d}_W{w_id:02d}"
+        f"  ⚪ "
+        f"{tile_name(hemisphere, lat_id, w_id)}"
     )
 
 
@@ -948,7 +1223,6 @@ print(
 
 # ------------------------------------------------------
 # REMOVER PARQUETS ANTIGOS
-# QUE NÃO FARÃO MAIS PARTE DA UF
 # ------------------------------------------------------
 
 existing_parquet_names = {
@@ -960,13 +1234,18 @@ existing_parquet_names = {
 new_parquet_names = set()
 
 
-for s_id, w_id in tiles:
+for (
+    hemisphere,
+    lat_id,
+    w_id
+) in tiles:
 
     filename = (
         f"OpenBuildings_"
-        f"S{s_id}_"
-        f"W{w_id}.parquet"
+        f"{tile_name(hemisphere, lat_id, w_id)}"
+        f".parquet"
     )
+
 
     new_parquet_names.add(
         filename
@@ -975,13 +1254,15 @@ for s_id, w_id in tiles:
 
 for old_name in (
     existing_parquet_names
-    - new_parquet_names
+    -
+    new_parquet_names
 ):
 
     old_path = os.path.join(
         uf_parquet_dir,
         old_name
     )
+
 
     try:
 
@@ -1006,13 +1287,18 @@ for old_name in (
 # ESCREVER PARQUETS
 # ------------------------------------------------------
 
-for s_id, w_id in tiles:
+for (
+    hemisphere,
+    lat_id,
+    w_id
+) in tiles:
 
     filename = (
         f"OpenBuildings_"
-        f"S{s_id}_"
-        f"W{w_id}.parquet"
+        f"{tile_name(hemisphere, lat_id, w_id)}"
+        f".parquet"
     )
+
 
     path = os.path.join(
         uf_parquet_dir,
@@ -1032,6 +1318,40 @@ for s_id, w_id in tiles:
         os.remove(
             tmp_path
         )
+
+
+    # --------------------------------------------------
+    # FILTRO ESPACIAL DO TILE
+    #
+    # É montado explicitamente com hemisfério.
+    # --------------------------------------------------
+
+    if hemisphere == "N":
+
+        lat_min_tile = lat_id
+
+        lat_max_tile = (
+            lat_id + 1
+        )
+
+    else:
+
+        lat_max_tile = (
+            -lat_id
+        )
+
+        lat_min_tile = (
+            lat_max_tile - 1
+        )
+
+
+    lon_max_tile = (
+        -w_id
+    )
+
+    lon_min_tile = (
+        lon_max_tile - 1
+    )
 
 
     con.execute(
@@ -1057,17 +1377,17 @@ for s_id, w_id in tiles:
 
             WHERE
 
-                CAST(
-                    ABS(FLOOR(latitude))
-                    AS INTEGER
-                ) = {s_id}
+                latitude >=
+                    {lat_min_tile}
 
-                AND
+                AND latitude <
+                    {lat_max_tile}
 
-                CAST(
-                    ABS(FLOOR(longitude))
-                    AS INTEGER
-                ) = {w_id}
+                AND longitude >=
+                    {lon_min_tile}
+
+                AND longitude <
+                    {lon_max_tile}
 
         )
 
@@ -1144,7 +1464,7 @@ if os.path.exists(
         )
 
         print(
-            f"  ✅ Banco temporário removido:"
+            "  ✅ Banco temporário removido:"
         )
 
         print(
@@ -1171,6 +1491,7 @@ final_parquets = sorted(
 
 
 final_count = 0
+
 final_enriched = 0
 
 
@@ -1215,60 +1536,81 @@ if final_parquets:
 print()
 
 print("=" * 60)
-print("CONCLUÍDO")
+
+print(
+    "CONCLUÍDO"
+)
+
 print("=" * 60)
+
 
 print(
     f"UF                  : {UF}"
 )
 
-print(
-    f"Edificações finais   : {final_count:,}"
-)
 
 print(
-    f"Com altura preservada: {final_enriched:,}"
+    f"Edificações finais   : "
+    f"{final_count:,}"
 )
+
+
+print(
+    f"Com altura preservada: "
+    f"{final_enriched:,}"
+)
+
 
 print(
     f"Novos / sem altura   : "
     f"{final_count - final_enriched:,}"
 )
 
+
 print(
-    f"Tiles BBOX           : {len(bbox_tiles)}"
+    f"Tiles BBOX           : "
+    f"{len(bbox_tiles)}"
 )
+
 
 print(
     f"Interseção UF        : "
     f"{len(tiles_intersecting_uf)}"
 )
 
+
 print(
-    f"Tiles com dados      : {len(tiles)}"
+    f"Tiles com dados      : "
+    f"{len(tiles)}"
 )
+
 
 print(
     f"Sem dados            : "
     f"{len(tiles_intersecting_without_data)}"
 )
 
+
 print(
     f"Tiles fora da UF     : "
     f"{len(tiles_outside_uf)}"
 )
+
 
 print(
     f"Parquets             : "
     f"{len(final_parquets)}"
 )
 
+
 print(
     f"Diretório            : "
     f"{uf_parquet_dir}"
 )
 
+
 print()
+
 
 if reuse_mode:
 
@@ -1291,5 +1633,6 @@ else:
     print(
         "🆕 Primeira geração concluída."
     )
+
 
 print("=" * 60)
