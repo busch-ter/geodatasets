@@ -27,8 +27,15 @@ class APIResult:
 
 
 class GeoNotebook:
-    def __init__(self, base_url="http://10.32.13.61:8080", timeout=20):
+
+    def __init__(
+        self,
+        base_url="http://10.32.13.61:8080",
+        ollama_url="http://172.17.0.3:11434",
+        timeout=20
+    ):
         self.base_url = base_url.rstrip("/")
+        self.ollama_url = ollama_url.rstrip("/")
         self.timeout = timeout
         self.user_id = None
         self.token = None
@@ -350,3 +357,231 @@ class GeoNotebook:
         return self.call_api("link_features",         
             params={}, 
             method="get")
+
+    def get_link_features(self):
+        return self.call_api(
+            "link_features",
+            method="get",
+            display_result=False,
+        )
+
+    def ask_ollama(
+        self,
+        prompt: str,
+        model="qwen3:8b",
+        timeout=180,
+        num_predict=120,
+    ):
+        """
+        Sends a prompt to Ollama and returns the generated response.
+        """
+    
+        response = requests.post(
+            f"{self.ollama_url}/api/generate",
+            json={
+                "model": model,
+                "prompt": prompt,
+                "stream": False,
+                "think": False,
+                "options": {
+                    "temperature": 0.2,
+                    "num_predict": num_predict,
+                },
+            },
+            timeout=timeout,
+        )
+    
+        response.raise_for_status()
+    
+        payload = response.json()
+    
+        return payload.get("response", "")
+    
+    def ask_ai(
+        self,
+        question: str,
+        model="qwen3:8b",
+        timeout=180,
+        num_predict=120,
+    ):
+        """
+        Analisa o enlace atual usando um LLM local via Ollama.
+    
+        A análise é feita exclusivamente sobre os dados retornados
+        pelo endpoint /link_features.
+        """
+    
+        # ---------------------------------------------------------
+        # 1. Obtém os dados técnicos do enlace
+        # ---------------------------------------------------------
+    
+        result = self.get_link_features()
+    
+        if result is None:
+            raise RuntimeError(
+                "link_features() não retornou um resultado."
+            )
+    
+        if result.kind != "json":
+            raise RuntimeError(
+                f"Resposta inesperada de link_features(): {result.kind}"
+            )
+    
+        payload = result.data
+    
+        if not isinstance(payload, dict):
+            raise RuntimeError(
+                "Resposta de link_features() não é um dicionário."
+            )
+    
+        if str(payload.get("status", "")).lower() != "ok":
+            raise RuntimeError(
+                f"Erro ao obter features do enlace: {payload}"
+            )
+    
+        features = payload.get("data", {})
+    
+        # ---------------------------------------------------------
+        # 2. Monta prompt enxuto
+        # ---------------------------------------------------------
+    
+        prompt = f"""
+    Você é um engenheiro especialista em planejamento
+    de enlaces de rádio do PlanApp.
+    
+    Analise os dados técnicos abaixo e responda à pergunta
+    do usuário.
+    
+    PERGUNTA:
+    {question}
+    
+    DADOS DO ENLACE:
+    {features}
+    
+    REGRAS:
+    - utilize somente os dados fornecidos;
+    - não invente valores;
+    - não faça cálculos que dependam de dados ausentes;
+    - seja objetivo;
+    - destaque riscos ou pontos de atenção;
+    - se os dados não permitirem uma conclusão, diga isso;
+    - responda em português.
+    
+    RESPOSTA:
+    """.strip()
+    
+        # ---------------------------------------------------------
+        # 3. Consulta o Ollama
+        # ---------------------------------------------------------
+    
+        answer = self.ask_ollama(
+            prompt=prompt,
+            model=model,
+            timeout=timeout,
+            num_predict=num_predict,
+        )
+    
+        print(answer)
+    
+        return answer
+
+
+    def summarize_link(self):
+        """
+        Extrai apenas os principais indicadores do enlace.
+        """
+    
+        result = self.get_link_features()
+    
+        payload = result.data
+        features = payload.get("data", {})
+    
+        summary = {
+            "dist_m": features.get("dist_m"),
+            "fspl": features.get("fspl"),
+            "delta_diffra": features.get("delta_diffra"),
+            "terrain": features.get("terrain"),
+            "vegetation": features.get("vegetation"),
+            "buildings": features.get("buildings"),
+        }
+    
+        return summary
+
+    def ask_summary(
+        self,
+        model="qwen3:8b",
+    ):
+        """
+        Gera um resumo executivo do enlace.
+        """
+    
+        summary = self.summarize_link()
+    
+        prompt = f"""
+    Você é um engenheiro de rádio.
+    
+    Produza um resumo técnico curto do enlace.
+    
+    Dados:
+    
+    {summary}
+    
+    Responda em no máximo 10 linhas.
+    """
+    
+        answer = self.ask_ollama(
+            prompt=prompt,
+            model=model,
+            timeout=120,
+            num_predict=150,
+        )
+    
+        print(answer)
+    
+        return answer
+
+    def ask_risks(
+        self,
+        model="qwen3:8b",
+    ):
+        """
+        Identifica riscos do enlace.
+        """
+    
+        summary = self.summarize_link()
+    
+        prompt = f"""
+    Você é especialista em planejamento RF.
+    
+    Analise os dados abaixo.
+    
+    {summary}
+    
+    Classifique o risco do enlace:
+    
+    BAIXO
+    MÉDIO
+    ALTO
+    
+    Explique os motivos.
+    
+    Considere principalmente:
+    
+    - difração
+    - invasões de terreno
+    - vegetação
+    - edificações
+    
+    Responda em português.
+    """
+    
+        answer = self.ask_ollama(
+            prompt=prompt,
+            model=model,
+            timeout=120,
+            num_predict=200,
+        )
+    
+        print(answer)
+    
+        return answer
