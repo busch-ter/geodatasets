@@ -402,24 +402,25 @@ class GeoNotebook:
         question: str,
         model="qwen3:8b",
         timeout=180,
-        num_predict=120,
+        num_predict=180,
     ):
         """
         Analisa o enlace atual usando um LLM local via Ollama.
     
-        A análise é feita exclusivamente sobre os dados retornados
-        pelo endpoint /link_features.
+        O LLM atua como assistente técnico do planejamento de enlaces.
+        Os dados físicos do enlace são obtidos exclusivamente através
+        do endpoint /link_features.
         """
     
         # ---------------------------------------------------------
-        # 1. Obtém os dados técnicos do enlace
+        # 1. Obtém as features calculadas pelo FastAPI
         # ---------------------------------------------------------
     
         result = self.get_link_features()
     
         if result is None:
             raise RuntimeError(
-                "link_features() não retornou um resultado."
+                "get_link_features() não retornou um resultado."
             )
     
         if result.kind != "json":
@@ -441,37 +442,136 @@ class GeoNotebook:
     
         features = payload.get("data", {})
     
+        if not isinstance(features, dict):
+            raise RuntimeError(
+                "Campo 'data' de link_features() não é um dicionário."
+            )
+    
         # ---------------------------------------------------------
-        # 2. Monta prompt enxuto
+        # 2. Contexto técnico do tutorial
+        # ---------------------------------------------------------
+    
+        technical_context = f"""
+    DADOS CALCULADOS PELO SISTEMA:
+    
+    Distância do enlace:
+    {features.get("dist_m")} m
+    
+    Perda em espaço livre (FSPL):
+    {features.get("fspl")} dB
+    
+    Perda por difração:
+    {features.get("delta_diffra")} dB
+    
+    Invasão de terreno:
+    {features.get("terrain")}
+    
+    Invasão de vegetação:
+    {features.get("vegetation")}
+    
+    Invasão de edificações:
+    {features.get("buildings")}
+    
+    Principais picos de terreno na análise de Fresnel:
+    {features.get("terrain_peaks_vv")}
+    
+    Maior ângulo de obstrução observado:
+    {features.get("max_obstruction_angle_rad")} rad
+    
+    Ângulo de elevação TX → RX:
+    {features.get("tx_rx_elevation_angle_rad")} rad
+    
+    Folga da linha de visada próxima ao TX:
+    {features.get("tx_near_terminal_clearance_m")} m
+    
+    Folga da linha de visada próxima ao RX:
+    {features.get("rx_near_terminal_clearance_m")} m
+    """.strip()
+    
+        # ---------------------------------------------------------
+        # 3. Conhecimento básico para interpretação
+        # ---------------------------------------------------------
+    
+        tutorial_context = """
+    CONTEXTO DO PLANEJAMENTO DE ENLACES:
+    
+    O objetivo da análise é avaliar a propagação de um enlace
+    de rádio entre um transmissor (TX) e um receptor (RX).
+    
+    Conceitos importantes:
+    
+    - LOS (Line of Sight): linha de visada direta entre TX e RX.
+    - Zona de Fresnel: região ao redor da linha de visada que
+      deve permanecer suficientemente livre de obstáculos.
+    - Difração: ocorre quando obstáculos, especialmente o terreno,
+      interferem na propagação e fazem a onda se espalhar ao redor
+      deles.
+    - Invasão de terreno: indica interferência do terreno na região
+      analisada da zona de Fresnel.
+    - Invasão de vegetação: indica interferência de vegetação na
+      região da zona de Fresnel.
+    - Invasão de edificações: indica interferência de prédios na
+      região da zona de Fresnel.
+    - FSPL: perda teórica de propagação em espaço livre.
+    - delta_diffra: perda adicional calculada para a difração.
+    - terrain_peaks_vv: principais obstruções de terreno expressas
+      pelo parâmetro normalizado v_v.
+    - max_obstruction_angle_rad: maior severidade geométrica de uma
+      obstrução observada a partir de um dos terminais.
+    - tx_near_terminal_clearance_m e rx_near_terminal_clearance_m:
+      folgas da linha de visada em regiões próximas aos terminais.
+    
+    IMPORTANTE:
+    Os valores acima foram calculados pelo sistema de planejamento.
+    O modelo deve interpretá-los, mas não deve inventar medições,
+    alturas, frequências, potências, ganhos de antena ou outros
+    parâmetros que não estejam presentes nos dados.
+    """.strip()
+    
+        # ---------------------------------------------------------
+        # 4. Prompt
         # ---------------------------------------------------------
     
         prompt = f"""
-    Você é um engenheiro especialista em planejamento
-    de enlaces de rádio do PlanApp.
+    Você é o assistente técnico de um sistema de planejamento
+    de enlaces de rádio chamado PlanApp.
     
-    Analise os dados técnicos abaixo e responda à pergunta
-    do usuário.
+    Seu papel é ajudar o usuário a compreender os resultados
+    calculados pelo sistema.
     
-    PERGUNTA:
+    {tutorial_context}
+    
+    {technical_context}
+    
+    PERGUNTA DO USUÁRIO:
     {question}
     
-    DADOS DO ENLACE:
-    {features}
-    
     REGRAS:
-    - utilize somente os dados fornecidos;
-    - não invente valores;
-    - não faça cálculos que dependam de dados ausentes;
-    - seja objetivo;
-    - destaque riscos ou pontos de atenção;
-    - se os dados não permitirem uma conclusão, diga isso;
-    - responda em português.
+    
+    1. Responda em português.
+    2. Use somente os dados fornecidos acima.
+    3. Não invente valores.
+    4. Não invente parâmetros que não foram fornecidos.
+    5. Não substitua os cálculos do sistema por estimativas.
+    6. Quando interpretar um indicador, explique brevemente seu
+       significado físico.
+    7. Se houver uma possível condição desfavorável, destaque-a.
+    8. Diferencie claramente:
+       - perda em espaço livre;
+       - difração;
+       - invasão de terreno;
+       - vegetação;
+       - edificações.
+    9. Se os dados não forem suficientes para responder, diga
+       explicitamente que não é possível concluir.
+    10. Seja objetivo, mas didático, como em um tutorial de
+        planejamento de enlaces.
     
     RESPOSTA:
     """.strip()
     
         # ---------------------------------------------------------
-        # 3. Consulta o Ollama
+        # 5. Consulta o Ollama
         # ---------------------------------------------------------
     
         answer = self.ask_ollama(
@@ -484,7 +584,6 @@ class GeoNotebook:
         print(answer)
     
         return answer
-
 
     def summarize_link(self):
         """
