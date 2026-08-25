@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ipywidgets import Output
 import ipywidgets as widgets
-
+from IPython.display import clear_output
 
 # =========================================================
 # CAMADA BHNS
