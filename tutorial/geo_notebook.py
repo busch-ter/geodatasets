@@ -402,13 +402,16 @@ class GeoNotebook:
         question: str,
         model="qwen3:8b",
         timeout=180,
-        num_predict=250,
+        num_predict=180,
     ):
         """
         Analisa o enlace atual usando um LLM local via Ollama.
     
         A análise utiliza exclusivamente os dados calculados pelo
-        backend e retornados pelo endpoint /link_features.
+        endpoint /link_features.
+    
+        O LLM atua somente como interpretador dos resultados
+        técnicos do PlanApp. Não realiza o cálculo RF.
         """
     
         # ---------------------------------------------------------
@@ -443,53 +446,34 @@ class GeoNotebook:
     
         if not isinstance(features, dict):
             raise RuntimeError(
-                "Campo 'data' das features não é um dicionário."
+                "Os dados técnicos do enlace não são um dicionário."
             )
     
         # ---------------------------------------------------------
-        # 2. Organiza os dados para a IA
+        # 2. Dados enviados à IA
         # ---------------------------------------------------------
     
         ai_features = {
-            "distancia_m": features.get("dist_m"),
+            "dist_m": features.get("dist_m"),
+            "fspl": features.get("fspl"),
+            "delta_diffra": features.get("delta_diffra"),
     
-            "perda_espaco_livre_db": features.get("fspl"),
+            "terrain": features.get("terrain"),
+            "vegetation": features.get("vegetation"),
+            "buildings": features.get("buildings"),
     
-            "perda_difracao_db": features.get(
-                "delta_diffra"
-            ),
+            "terrain_peaks_vv": features.get("terrain_peaks_vv"),
+            "max_obstruction_angle_rad":
+                features.get("max_obstruction_angle_rad"),
     
-            "invasao_terreno_m": features.get(
-                "terrain"
-            ),
+            "tx_rx_elevation_angle_rad":
+                features.get("tx_rx_elevation_angle_rad"),
     
-            "invasao_vegetacao_m": features.get(
-                "vegetation"
-            ),
+            "tx_near_terminal_clearance_m":
+                features.get("tx_near_terminal_clearance_m"),
     
-            "invasao_edificacoes_m": features.get(
-                "buildings"
-            ),
-    
-            "picos_terreno": features.get(
-                "terrain_peaks_vv"
-            ),
-    
-            "maior_angulo_obstrucao_rad": features.get(
-                "max_obstruction_angle_rad"
-            ),
-    
-            "angulo_elevacao_tx_rx_rad": features.get(
-                "tx_rx_elevation_angle_rad"
-            ),
-    
-            "folga_proxima_tx_m": features.get(
-                "tx_near_terminal_clearance_m"
-            ),
-    
-            "folga_proxima_rx_m": features.get(
-                "rx_near_terminal_clearance_m"
-            ),
+            "rx_near_terminal_clearance_m":
+                features.get("rx_near_terminal_clearance_m"),
         }
     
         # ---------------------------------------------------------
@@ -500,124 +484,222 @@ class GeoNotebook:
     Você é um engenheiro especialista em planejamento
     de enlaces de rádio do PlanApp.
     
-    Responda SOMENTE à pergunta do usuário utilizando
-    os dados técnicos calculados pelo PlanApp.
+    Sua função é INTERPRETAR os resultados técnicos calculados
+    pelo PlanApp e responder à pergunta do usuário.
+    
+    Não refaça o cálculo RF e não invente informações.
     
     PERGUNTA DO USUÁRIO:
     {question}
     
-    DADOS TÉCNICOS DO ENLACE:
+    DADOS TÉCNICOS CALCULADOS PELO PLANAPP:
     {ai_features}
+    
+    
+    SEMÂNTICA DOS DADOS:
+    
+    1. dist_m
+    É a distância entre TX e RX, em metros.
+    
+    2. fspl
+    É a perda em espaço livre, em dB.
+    
+    3. delta_diffra
+    É a perda adicional por difração calculada pelo modelo
+    de difração do PlanApp, em dB.
+    
+    Um valor elevado indica que existe uma obstrução do percurso
+    com impacto significativo segundo o modelo de difração.
+    
+    Um valor igual a zero significa que o modelo não calculou
+    perda adicional por difração.
+    
+    4. tx_near_terminal_clearance_m
+    É a folga da linha de visada do terreno em uma região
+    próxima ao transmissor.
+    
+    5. rx_near_terminal_clearance_m
+    É a folga da linha de visada do terreno em uma região
+    próxima ao receptor.
+    
+    Uma folga negativa indica obstrução do terreno naquele
+    ponto de análise.
+    
+    Uma folga positiva indica que o terreno não obstrui
+    a linha de visada naquele ponto.
+    
+    IMPORTANTE:
+    Essas duas folgas representam apenas regiões próximas
+    aos terminais. Elas NÃO são suficientes, isoladamente,
+    para afirmar que todo o enlace possui linha de visada livre.
+    
+    6. terrain
+    
+    Os campos:
+    
+        core
+        fresnel
+        boundary
+    
+    representam a extensão longitudinal do percurso, em metros,
+    que apresenta invasão de terreno na respectiva região radial
+    da zona de Fresnel.
+    
+    Esses valores NÃO representam:
+    
+    - altura do terreno;
+    - profundidade vertical;
+    - altura de uma obstrução;
+    - perda em dB.
+    
+    Portanto, por exemplo, terrain.core = 10090 significa
+    aproximadamente 10.090 metros de extensão do percurso
+    afetada nessa região, e NÃO uma obstrução de 10.090 metros
+    de altura.
+    
+    7. vegetation
+    
+    Os campos:
+    
+        core
+        fresnel
+        boundary
+    
+    representam a extensão longitudinal adicional do percurso,
+    em metros, atribuída à vegetação além da contribuição
+    do terreno.
+    
+    Esses valores também NÃO representam altura, profundidade
+    ou perda em dB.
+    
+    8. buildings
+    
+    Os campos:
+    
+        core
+        fresnel
+        boundary
+    
+    representam a extensão longitudinal das interseções das
+    edificações com as respectivas regiões da zona de Fresnel,
+    em metros.
+    
+    Esses valores NÃO representam altura dos edifícios,
+    profundidade vertical ou perda em dB.
+    
+    9. terrain_peaks_vv
+    
+    Representa os principais picos de obstrução do terreno
+    segundo o parâmetro normalizado v_v.
+    
+    Quanto maior o valor positivo de v_v, maior é a severidade
+    da obstrução em relação à zona de Fresnel naquele pico.
+    
+    d_norm representa a posição normalizada do pico ao longo
+    do enlace:
+    
+    0 = próximo ao TX
+    1 = próximo ao RX.
+    
+    10. max_obstruction_angle_rad
+    
+    Representa o maior ângulo de obstrução geométrica do terreno
+    observado ao longo do enlace, em radianos.
+    
+    11. tx_rx_elevation_angle_rad
+    
+    Representa o ângulo de elevação geométrica entre TX e RX,
+    em radianos.
+    
+    12. Não confunda:
+    
+    - folga terminal com LOS de todo o enlace;
+    - extensão de invasão com altura de obstáculo;
+    - extensão de invasão com perda em dB;
+    - invasão de Fresnel com perda por difração;
+    - ausência de difração com ausência absoluta de qualquer
+      obstáculo.
+    
     
     REGRAS OBRIGATÓRIAS:
     
     1. Utilize somente os dados fornecidos acima.
     
-    2. Não invente valores, medições, obstáculos,
-       características do terreno ou condições de propagação.
+    2. Não invente valores, medições, frequências, alturas,
+       coordenadas ou características do enlace.
     
-    3. Não faça cálculos que dependam de dados que não
-       estejam disponíveis.
+    3. Não faça cálculos que dependam de dados que não estejam
+       disponíveis.
     
-    4. Responda diretamente à pergunta do usuário.
+    4. Responda diretamente à pergunta.
     
-    5. Seja objetivo, claro e tecnicamente preciso.
+    5. Seja objetivo e tecnicamente preciso.
     
     6. Normalmente responda em no máximo 4 frases.
     
     7. Não repita a pergunta do usuário.
     
-    8. Não faça uma análise geral do enlace quando a pergunta
-       tratar de apenas um aspecto específico.
+    8. Não faça uma análise geral quando a pergunta tratar
+       somente de um aspecto específico.
     
-    9. Não crie títulos, seções ou listas, a menos que sejam
-       realmente necessários.
+    9. Não crie títulos, seções ou listas, salvo se forem
+       realmente necessários para responder.
     
-    10. Uma folga negativa (clearance) indica obstrução da
-        linha de visada naquele ponto.
+    10. Se a pergunta for sobre linha de visada, considere tanto
+        as folgas próximas aos terminais quanto as evidências
+        de obstrução ao longo do percurso, como terrain_peaks_vv,
+        delta_diffra e invasões de terreno.
     
-    11. Uma folga positiva indica que não há obstrução da
-        linha de visada naquele ponto.
+    11. Não diga que "a linha de visada está livre" apenas porque
+        as folgas próximas ao TX e RX são positivas.
     
-    12. Não confunda linha de visada (LOS) com zona de Fresnel.
-        É possível haver linha de visada livre e, ao mesmo
-        tempo, existir invasão da zona de Fresnel.
+    12. Se houver delta_diffra significativo, reconheça que o
+        modelo identificou impacto de difração, mesmo que as
+        folgas próximas aos terminais sejam positivas.
     
-    13. Uma invasão da zona de Fresnel não significa
-        automaticamente que a linha de visada esteja obstruída.
+    13. Se houver invasão de terreno, vegetação ou edificações,
+        explique-a como extensão do percurso afetada, utilizando
+        "ao longo de X metros do percurso" quando apropriado.
     
-    14. Quando houver invasão do núcleo (core) da zona de
-        Fresnel, considere-a mais relevante do que uma invasão
-        apenas da região externa da zona de Fresnel.
+    14. Não transforme valores de terrain, vegetation ou buildings
+        em valores de perda, altura ou profundidade.
     
-    15. Os valores terrain, vegetation e buildings representam
-        invasões calculadas pelo PlanApp nas respectivas regiões
-        geométricas do enlace. Informe essas invasões sem
-        transformar automaticamente sua presença em uma
-        obstrução da linha de visada.
+    15. Não trate automaticamente qualquer invasão de Fresnel como
+        perda de difração. A perda por difração é indicada
+        especificamente por delta_diffra.
     
-    16. Quando houver edificações, vegetação ou terreno
-        invadindo a zona de Fresnel, identifique isso como
-        ponto de atenção, mas não afirme que existe perda
-        adicional de sinal sem que essa perda esteja
-        explicitamente presente nos dados fornecidos.
+    16. Se delta_diffra for zero, diga que o modelo não calculou
+        perda adicional por difração. Não diga que isso prova
+        que não existem obstáculos.
     
-    17. delta_diffra representa a perda adicional por difração
-        calculada pelo modelo de difração utilizado pelo PlanApp.
+    17. Se houver um problema evidente relacionado à pergunta,
+        destaque-o objetivamente.
     
-    18. Se delta_diffra for igual a 0 dB, diga que o modelo
-        não identificou perda adicional por difração.
-        Não diga que isso significa necessariamente ausência
-        absoluta de obstáculos.
-    
-    19. Se delta_diffra for maior que 0 dB, informe o valor
-        da perda por difração e associe-a à obstrução do
-        percurso somente quando os dados fornecidos
-        sustentarem essa conclusão.
-    
-    20. Não conclua que um enlace é "bom", "ruim", "seguro"
-        ou "inviável" apenas pela presença de invasões.
-        Explique objetivamente o que os dados mostram.
-    
-    21. Ao identificar o principal problema do enlace,
-        priorize:
-           a) obstrução da linha de visada;
-           b) perda por difração;
-           c) invasão do núcleo da zona de Fresnel;
-           d) invasão da zona de Fresnel;
-           e) demais invasões de terreno, vegetação ou edificações.
-    
-    22. Quando a pergunta tratar especificamente de TX ou RX,
-        utilize as respectivas folgas próximas aos terminais.
-    
-    23. Quando TX e RX apresentarem folgas positivas, informe
-        que não há obstrução da linha de visada nas regiões
-        próximas aos terminais.
-    
-    24. Os valores terrain_peaks_vv representam características
-        de obstrução do terreno em relação à zona de Fresnel.
-        Não os interprete isoladamente como perda por difração.
-    
-    25. Se os dados não forem suficientes para responder,
+    18. Se os dados não forem suficientes para responder,
         diga explicitamente que não é possível determinar.
     
-    26. Não atribua causalidade que não esteja demonstrada
-        pelos dados. Diferencie sempre:
-           - o que foi calculado;
-           - o que representa um ponto de atenção;
-           - o que representa efetivamente uma perda.
+    19. Não forneça recomendações de engenharia que não possam
+        ser sustentadas pelos dados fornecidos.
     
-    27. Responda sempre em português.
+    20. Responda sempre em português.
     
-    28. Termine a resposta assim que a pergunta estiver
-        respondida. Não acrescente explicações gerais,
-        recomendações ou informações que não foram solicitadas.
+    21. Não repita a mesma informação com palavras diferentes.
+    
+    22. Não use frases introdutórias genéricas como:
+        "Com base nos dados fornecidos..."
+        "Vamos analisar..."
+        "É importante destacar..."
+    
+    23. Comece diretamente pela resposta à pergunta.
+    
+    24. Termine a resposta assim que a pergunta tiver sido
+        respondida. Não acrescente informações não solicitadas.
     
     RESPOSTA:
     """.strip()
     
         # ---------------------------------------------------------
-        # 4. Consulta o Ollama
+        # 4. Consulta Ollama
         # ---------------------------------------------------------
     
         answer = self.ask_ollama(
@@ -627,12 +709,12 @@ class GeoNotebook:
             num_predict=num_predict,
         )
     
-        # ---------------------------------------------------------
-        # 5. Retorna somente a resposta
-        # ---------------------------------------------------------
+        answer = answer.strip()
     
-        return answer.strip()  
-        
+        #print(answer)
+    
+        return answer
+    
     def summarize_link(self):
         """
         Extrai apenas os principais indicadores do enlace.
