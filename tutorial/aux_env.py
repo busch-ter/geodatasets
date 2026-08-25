@@ -805,3 +805,243 @@ capitals = {
     "Florianópolis": (-27.5900, -48.5500),
     "Porto Alegre": (-30.0346, -51.2177),
 }
+
+# =========================================================
+# ANÁLISE IA
+# =========================================================
+
+# Função `ai_analysis()`
+def ai_analysis(geo):
+    """
+    Interface interativa para consulta da IA sobre o enlace atual.
+
+    Funcionalidades:
+    - Apresenta um dropdown com perguntas pré-definidas.
+    - Remove da lista a pergunta já utilizada.
+    - Mantém todas as perguntas e respostas anteriores na tela.
+    - Cria automaticamente um novo dropdown após cada consulta.
+    - Exibe uma mensagem temporária durante a consulta.
+    """
+
+    # =========================================================
+    # PERGUNTAS DISPONÍVEIS
+    # =========================================================
+
+    questions = [
+        "Explique este enlace em termos de linha de visada.",
+        "Qual é o principal problema deste enlace?",
+        "Explique a difração neste enlace.",
+        "Existe algum problema próximo ao transmissor ou receptor?",
+        "Qual é a natureza dos obstáculos deste enlace?"
+    ]
+
+    # Cópia utilizada para controlar as perguntas já realizadas
+    remaining_questions = questions.copy()
+
+    # =========================================================
+    # CONTAINER PRINCIPAL
+    # =========================================================
+
+    analysis_container = widgets.VBox(
+        layout=widgets.Layout(
+            width="100%"
+        )
+    )
+
+    # =========================================================
+    # CRIA UM NOVO DROPDOWN
+    # =========================================================
+
+    def create_question_selector():
+
+        # Não cria dropdown quando todas as perguntas já foram usadas
+        if not remaining_questions:
+            return
+
+        dropdown = widgets.Dropdown(
+
+            options=[
+                "Selecione uma pergunta..."
+            ] + remaining_questions,
+
+            value="Selecione uma pergunta...",
+
+            description="Pergunta:",
+
+            layout=widgets.Layout(
+                width="100%"
+            )
+        )
+
+        # Adiciona o dropdown ao final do histórico
+        children = list(
+            analysis_container.children
+        )
+
+        children.append(dropdown)
+
+        analysis_container.children = tuple(
+            children
+        )
+
+        # =====================================================
+        # EVENTO DE SELEÇÃO
+        # =====================================================
+
+        def on_question_selected(change):
+
+            if change["name"] != "value":
+                return
+
+            question = change["new"]
+
+            # Ignora o valor inicial
+            if question == "Selecione uma pergunta...":
+                return
+
+            # -------------------------------------------------
+            # Remove o observador
+            # -------------------------------------------------
+
+            dropdown.unobserve(
+                on_question_selected,
+                names="value"
+            )
+
+            # -------------------------------------------------
+            # Remove a pergunta da lista disponível
+            # -------------------------------------------------
+
+            if question in remaining_questions:
+
+                remaining_questions.remove(
+                    question
+                )
+
+            # -------------------------------------------------
+            # Remove o dropdown utilizado
+            # -------------------------------------------------
+
+            children = list(
+                analysis_container.children
+            )
+
+            if dropdown in children:
+
+                children.remove(
+                    dropdown
+                )
+
+            # -------------------------------------------------
+            # TÍTULO DA PERGUNTA
+            # -------------------------------------------------
+
+            title = widgets.HTML(
+
+                value=f"""
+                <div style="
+                    margin-top: 18px;
+                    margin-bottom: 8px;
+                    padding: 8px 12px;
+                    border-bottom: 1px solid #cccccc;
+                    font-weight: bold;
+                ">
+                    {question}
+                </div>
+                """
+
+            )
+
+            # -------------------------------------------------
+            # OUTPUT DA RESPOSTA
+            # -------------------------------------------------
+
+            output = widgets.Output()
+
+            children.extend(
+                [
+                    title,
+                    output
+                ]
+            )
+
+            analysis_container.children = tuple(
+                children
+            )
+
+            # -------------------------------------------------
+            # CONSULTA À IA
+            # -------------------------------------------------
+
+            with output:
+
+                print(
+                    "Analisando enlace..."
+                )
+
+            try:
+
+                answer = geo.ask_ai(
+                    question
+                )
+
+                # -------------------------------------------------
+                # Substitui a mensagem "Analisando enlace..."
+                # pela resposta efetiva
+                # -------------------------------------------------
+
+                output.clear_output(
+                    wait=True
+                )
+
+                with output:
+
+                    if answer is None:
+
+                        print(
+                            "A IA não retornou uma resposta."
+                        )
+
+                    else:
+
+                        print(
+                            answer
+                        )
+
+            except Exception as e:
+
+                output.clear_output(
+                    wait=True
+                )
+
+                with output:
+
+                    print(
+                        f"Erro ao consultar a IA: {e}"
+                    )
+
+            # -------------------------------------------------
+            # NOVO DROPDOWN
+            # -------------------------------------------------
+
+            create_question_selector()
+
+        # Registra o evento
+        dropdown.observe(
+            on_question_selected,
+            names="value"
+        )
+
+    # =========================================================
+    # PRIMEIRO DROPDOWN
+    # =========================================================
+
+    create_question_selector()
+
+    # =========================================================
+    # EXIBE A INTERFACE
+    # =========================================================
+
+    display(
+        analysis_container
+    )
