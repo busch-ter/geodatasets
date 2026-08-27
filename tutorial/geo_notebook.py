@@ -31,7 +31,7 @@ class GeoNotebook:
     def __init__(
         self,
         base_url="http://10.32.13.61:8080",
-        ollama_url="http://172.17.0.3:11434",
+        ollama_url="http://172.17.0.2:11434",
         timeout=20
     ):
         self.base_url = base_url.rstrip("/")
